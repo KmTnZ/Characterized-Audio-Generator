@@ -104,16 +104,23 @@ function interruptGeneration(){
  $("resumeTaskBtn").textContent="Resume unfinished task";
  return true;
 }
+function prepareProjectSwitch(){
+ clearTimeout(autosaveTimer);
+ if(!saveAutosaveNow())return false;
+ if(!interruptGeneration())return false;
+ generationRunId++;
+ return true;
+}
 function saveAutosaveNow(){
  // Keep a pristine default workspace out of Library, but preserve meaningful settings edits too.
- if(!hasProjectWork())return;
+ if(!hasProjectWork())return true;
  try{
   const items=loadLibrary(),id="autosave:"+project.id,name=(project.name||"Untitled session").trim()||"Untitled session",now=new Date().toISOString();
-  const item={id,projectId:project.id||null,kind:"autosave",name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
-  const index=items.findIndex(x=>x.id===id);
+  const index=items.findIndex(x=>x.id===id),previous=index>=0?items[index]:null;
+  const item={id,projectId:project.id||null,kind:"autosave",name,noteCount:project.notes.length+project.sections.length+project.automation.length,createdAt:previous?.createdAt||now,updatedAt:now,data:exportProject(project)};
   if(index>=0)items[index]=item;else items.unshift(item);
-  saveLibrary(items);
- }catch(e){log("Autosave unavailable: browser storage may be full.");}
+  saveLibrary(items);return true;
+ }catch(e){log("Autosave unavailable: browser storage may be full.");return false;}
 }
 function scheduleAutosave(){
  clearTimeout(autosaveTimer);
@@ -138,7 +145,7 @@ function renderLibrary(){
   const info=document.createElement("span");info.textContent=(item.kind==="autosave"?"Autosaved draft":"Saved snapshot")+" · "+(item.noteCount||0)+" events · "+new Date(item.updatedAt).toLocaleString();
   meta.append(name,info);
   const actions=document.createElement("div");actions.className="library-actions";
-  const open=document.createElement("button");open.textContent="Open";open.addEventListener("click",()=>{try{const next=importProject(item.data);if(busy)abortController?.abort();snapshot();project=next;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();$("libraryModal").classList.remove("open");toast("Project opened from Library");}catch(e){toast("Could not open project: "+e.message);}});
+  const open=document.createElement("button");open.textContent="Open";open.addEventListener("click",()=>{try{const next=importProject(item.data);if(!prepareProjectSwitch()){toast("Could not save the current work before switching projects.");return;}snapshot();project=next;playhead=0;selection=null;dragSelection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();$("libraryModal").classList.remove("open");toast("Project opened from Library");}catch(e){toast("Could not open project: "+e.message);}});
   const remove=document.createElement("button");remove.textContent="Delete";remove.className="subtle";remove.addEventListener("click",()=>{if(!confirm("Delete "+item.name+" from Library?"))return;saveLibrary(loadLibrary().filter(x=>x.id!==item.id));renderLibrary();});
   actions.append(open,remove);row.append(meta,actions);host.append(row);
  }
@@ -149,7 +156,7 @@ function saveCurrentToLibrary(silent=false){
  // Save an immutable snapshot and remove this project's now-obsolete autosave draft.
  const id=globalThis.crypto?.randomUUID?.()||("save-"+Date.now()+"-"+Math.random().toString(36).slice(2,10));
  const now=new Date().toISOString();
- const item={id,projectId:project.id||null,name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
+ const item={id,projectId:project.id||null,name,noteCount:project.notes.length+project.sections.length+project.automation.length,createdAt:now,updatedAt:now,data:exportProject(project)};
  const next=[item,...items.filter(x=>x.id!=="autosave:"+project.id)];
  try{saveLibrary(next);renderLibrary();if(!silent)toast("New Library snapshot saved");return true;}
  catch(e){if(!silent)toast("Library storage is full; export a backup first.");return false;}
@@ -262,7 +269,7 @@ $("libraryBtn").addEventListener("click",()=>{renderLibrary();$("libraryModal").
 $("closeLibrary").addEventListener("click",()=>$("libraryModal").classList.remove("open"));
 $("saveLibraryBtn").addEventListener("click",()=>saveCurrentToLibrary());
 $("resumeTaskBtn").addEventListener("click",resumePendingTask);
-$("importFile").addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const imported=importProject(await file.text());snapshot();project=imported;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();toast("Project imported");log("Imported "+file.name);}catch(err){toast("Import failed: "+err.message);}finally{e.target.value="";}});
+$("importFile").addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const imported=importProject(await file.text());if(!prepareProjectSwitch()){toast("Could not save the current work before importing.");return;}snapshot();project=imported;playhead=0;selection=null;dragSelection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();toast("Project imported");log("Imported "+file.name);}catch(err){toast("Import failed: "+err.message);}finally{e.target.value="";}});
 $("settingsBtn").addEventListener("click",()=>$("settingsModal").classList.add("open"));
 $("closeSettings").addEventListener("click",()=>$("settingsModal").classList.remove("open"));
 $("saveSettings").addEventListener("click",()=>{const key=$("apiKey").value.trim();if(!key){toast("Enter an API key");return;}if($("rememberKey").checked){localStorage.setItem("cag-deepseek-key",key);sessionStorage.removeItem("ds-key");}else{sessionStorage.setItem("ds-key",key);localStorage.removeItem("cag-deepseek-key");}client=new DeepSeekClient({apiKey:key,baseUrl:$("baseUrl").value.trim(),model:$("model").value});$("settingsModal").classList.remove("open");$("connectionText").textContent="Key configured";$("sendBtn").disabled=false;toast("Settings saved in this browser");if(activeTask)resumePendingTask();});
