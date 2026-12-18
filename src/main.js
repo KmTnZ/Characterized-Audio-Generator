@@ -7,7 +7,7 @@ const AUTOSAVE_KEY="cag-project-autosave-v1";
 const LIBRARY_KEY="cag-library-v1";
 const TASK_KEY="cag-pending-task-v1";
 let project=createProject(),playhead=0,selection=null,dragSelection=null,suppressTimelineClick=false,loop=false,busy=false,playbackReady=false,completeReceived=false,abortController=null,history=[],client=null;
-let chatMessages=[],autosaveTimer=null,taskSaveTimer=null,activeTask=null;
+let chatMessages=[],autosaveTimer=null,taskSaveTimer=null,activeTask=null,generationRunId=0;
 const fmt=s=>{const m=Math.floor(s/60),sec=s%60;return String(m).padStart(2,"0")+":"+sec.toFixed(1).padStart(4,"0")};
 const toast=message=>{const el=$("toast");el.textContent=message;el.classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add("hidden"),2600)};
 function log(message){$("activity").textContent="• "+message+"\n"+$("activity").textContent.slice(0,3500);}
@@ -79,10 +79,34 @@ function updatePlaybackControls(){const locked=busy||!playbackReady;for(const id
 function setPlaybackReady(v){playbackReady=Boolean(v);updatePlaybackControls();}
 function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;updatePlaybackControls();}
 function snapshot(){history.push(structuredClone(project));if(history.length>30)history.shift();$("undoBtn").disabled=!history.length;}
+const DEFAULT_TRACKS=[
+ {id:"bass",name:"Bass / Lead",type:"synth",muted:false,volume:.8},
+ {id:"drums",name:"Drums",type:"drums",muted:false,volume:.85},
+ {id:"pad",name:"Pads / FX",type:"synth",muted:false,volume:.65}
+];
+function hasProjectWork(value=project){
+ if(!value)return false;
+ if(value.notes?.length||value.sections?.length||value.automation?.length)return true;
+ return value.name!=="Untitled session"||value.tempo!==150||value.duration!==32||
+  JSON.stringify(value.meter)!=="[4,4]"||value.master?.gain!==.82||
+  JSON.stringify(value.tracks)!==JSON.stringify(DEFAULT_TRACKS);
+}
+function interruptGeneration(){
+ if(!busy||!abortController)return true;
+ clearTimeout(taskSaveTimer);
+ if(!saveTask("interrupted"))return false;
+ const controller=abortController;
+ generationRunId++;
+ abortController=null;
+ controller.abort();
+ setBusy(false);
+ $("resumeTaskBtn").classList.remove("hidden");
+ $("resumeTaskBtn").textContent="Resume unfinished task";
+ return true;
+}
 function saveAutosaveNow(){
- // Do not create Library clutter for the automatically initialized blank workspace.
- const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
- if(!hasWork)return;
+ // Keep a pristine default workspace out of Library, but preserve meaningful settings edits too.
+ if(!hasProjectWork())return;
  try{
   const items=loadLibrary(),id="autosave:"+project.id,name=(project.name||"Untitled session").trim()||"Untitled session",now=new Date().toISOString();
   const item={id,projectId:project.id||null,kind:"autosave",name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
@@ -96,9 +120,10 @@ function scheduleAutosave(){
  autosaveTimer=setTimeout(saveAutosaveNow,250);
 }
 function saveTask(status=activeTask?.status||"running"){
- if(!activeTask)return;
+ if(!activeTask)return false;
  activeTask.status=status;activeTask.updatedAt=new Date().toISOString();activeTask.messages=structuredClone(chatMessages);activeTask.project=exportProject(project);
- try{localStorage.setItem(TASK_KEY,JSON.stringify(activeTask));}catch(e){log("Task checkpoint could not be saved: browser storage may be full.");}
+ try{localStorage.setItem(TASK_KEY,JSON.stringify(activeTask));return true;}
+ catch(e){log("Task checkpoint could not be saved: browser storage may be full.");return false;}
 }
 function scheduleTaskSave(){clearTimeout(taskSaveTimer);taskSaveTimer=setTimeout(()=>saveTask("running"),500);}
 function loadLibrary(){try{const v=JSON.parse(localStorage.getItem(LIBRARY_KEY)||"[]");return Array.isArray(v)?v:[];}catch{return [];}}
@@ -119,8 +144,7 @@ function renderLibrary(){
  }
 }
 function saveCurrentToLibrary(silent=false){
- const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
- if(!hasWork)return false;
+ if(!hasProjectWork())return false;
  const items=loadLibrary();const name=(project.name||"Untitled session").trim()||"Untitled session";
  // Save an immutable snapshot and remove this project's now-obsolete autosave draft.
  const id=globalThis.crypto?.randomUUID?.()||("save-"+Date.now()+"-"+Math.random().toString(36).slice(2,10));
@@ -167,16 +191,30 @@ async function generate(prompt,options={}){
  const key=$("apiKey").value.trim()||sessionStorage.getItem("ds-key")||localStorage.getItem("cag-deepseek-key")||"";
  if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key first");return;}
  const model=options.model||$("model").value,baseUrl=options.baseUrl||$("baseUrl").value.trim()||"https://api.deepseek.com";
+ const runId=++generationRunId,controller=new AbortController();
+ abortController=controller;
  client=new DeepSeekClient({apiKey:key,baseUrl,model});
- chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","");const agentView=createAgentStream(responseNode);let reasoningNode=null,eventCount=0,errors=0;
- audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;abortController=new AbortController();setBusy(true);resetSnapshotFlag();
+ chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","");const agentView=createAgentStream(responseNode);let eventCount=0,errors=0;
+ audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;setBusy(true);resetSnapshotFlag();
  activeTask=options.resume?{...(activeTask||{}),prompt:options.originalPrompt||prompt,model,baseUrl,startedAt:activeTask?.startedAt||new Date().toISOString(),status:"running"}:{prompt,model,baseUrl,startedAt:new Date().toISOString(),status:"running"};
  saveTask("running");log("Starting "+model+" stream · playback locked");
  try{
-  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){agentView.summary.textContent="Planning the arrangement…";},onText(){agentView.status.lastElementChild.textContent="Streaming";},onNarration(chunk){agentView.narrative.textContent+=chunk;agentView.status.lastElementChild.textContent="Streaming";$("feed").scrollTop=$("feed").scrollHeight;},onEvent(event){try{if(event.type==="narration")return;applyIncoming(event);eventCount++;scheduleTaskSave();updateAgentStream(agentView,event);responseNode.textContent=event.type==="complete"?"Composition structure received. Validating…":"Live composition · "+eventCount+" events applied";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
+  await client.stream(chatMessages,{signal:controller.signal,
+   onReasoning(){if(runId===generationRunId)agentView.summary.textContent="Planning the arrangement…";},
+   onText(){if(runId===generationRunId)agentView.status.lastElementChild.textContent="Streaming";},
+   onNarration(chunk){if(runId!==generationRunId)return;agentView.narrative.textContent+=chunk;agentView.status.lastElementChild.textContent="Streaming";$("feed").scrollTop=$("feed").scrollHeight;},
+   onEvent(event){if(runId!==generationRunId)return;try{if(event.type==="narration")return;applyIncoming(event);eventCount++;scheduleTaskSave();updateAgentStream(agentView,event);responseNode.textContent=event.type==="complete"?"Composition structure received. Validating…":"Live composition · "+eventCount+" events applied";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},
+   onError(err){if(runId!==generationRunId)return;errors++;log(err.message);}
+  });
+  if(runId!==generationRunId)return;
   if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved locally for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
- }catch(err){if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}}
- finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
+ }catch(err){
+  if(runId!==generationRunId)return;
+  if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}
+  else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}
+ }finally{
+  if(runId===generationRunId){setBusy(false);if(abortController===controller)abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
+ }
 }
 $("sendBtn").addEventListener("click",()=>{if(busy){abortController?.abort();return;}const text=$("promptInput").value.trim();if(!text)return;$("promptInput").value="";generate(text);});
 $("promptInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("sendBtn").click();}});
@@ -203,13 +241,20 @@ $("clearSelectionBtn").addEventListener("click",()=>{selection=null;render();});
 $("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=history.pop();render();$("undoBtn").disabled=!history.length;scheduleAutosave();log("Restored previous project snapshot.");});
 $("newBtn").addEventListener("click",()=>{
  clearTimeout(autosaveTimer);
- const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
- if(hasWork&&!saveCurrentToLibrary(true)){toast("Could not save the current project. New project was not created.");return;}
- if(busy&&abortController){saveTask("interrupted");abortController.abort();}
- audio.stop();history=[];$("undoBtn").disabled=true;
- project=createProject();playhead=0;selection=null;dragSelection=null;
- completeReceived=false;setPlaybackReady(false);render();
- log("New project created. Previous work was saved to Library.");
+ const hadWork=hasProjectWork();
+ if(hadWork&&!saveCurrentToLibrary(true)){toast("Could not save the current project. New project was not created.");return;}
+ if(!interruptGeneration()){toast("Could not checkpoint the unfinished generation. New project was not created.");return;}
+ clearTimeout(taskSaveTimer);
+ audio.stop();generationRunId++;abortController=null;
+ history=[];$("undoBtn").disabled=true;resetSnapshotFlag();
+ project=createProject();playhead=0;selection=null;dragSelection=null;suppressTimelineClick=false;loop=false;
+ $("loopBtn").textContent="Loop off";$("playBtn").textContent="▶ Play";
+ $("promptInput").value="";$("selStart").value="0";$("selEnd").value="8";
+ chatMessages=[];const feed=$("feed");feed.replaceChildren();
+ addMessage("System","Describe the music you want to create. The agent streams structured events into the timeline as they arrive. Include genre, mood, tempo and sound-design details to guide the first draft.");
+ $("activity").textContent="New project ready.";
+ completeReceived=false;setPlaybackReady(false);setBusy(false);render();
+ if(localStorage.getItem(TASK_KEY)){$("resumeTaskBtn").classList.remove("hidden");$("resumeTaskBtn").textContent="Resume unfinished task";}
 });
 $("exportBtn").addEventListener("click",()=>{const blob=new Blob([exportProject(project)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=(project.name||"audio-project").toLowerCase().replace(/[^a-z0-9]+/g,"-")+".cag.json";a.click();URL.revokeObjectURL(url);toast("Project JSON exported");});
 $("importBtn").addEventListener("click",()=>$("importFile").click());
