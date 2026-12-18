@@ -204,6 +204,7 @@ async function generate(prompt,options={}){
  chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","");const agentView=createAgentStream(responseNode);let eventCount=0,errors=0;
  audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;setBusy(true);resetSnapshotFlag();
  activeTask=options.resume?{...(activeTask||{}),prompt:options.originalPrompt||prompt,model,baseUrl,startedAt:activeTask?.startedAt||new Date().toISOString(),status:"running"}:{prompt,model,baseUrl,startedAt:new Date().toISOString(),status:"running"};
+ $("resumeTaskBtn").classList.add("hidden");
  saveTask("running");log("Starting "+model+" stream · playback locked");
  try{
   await client.stream(chatMessages,{signal:controller.signal,
@@ -214,11 +215,11 @@ async function generate(prompt,options={}){
    onError(err){if(runId!==generationRunId)return;errors++;log(err.message);}
   });
   if(runId!==generationRunId)return;
-  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved locally for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
+  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;$("resumeTaskBtn").classList.add("hidden");log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved locally for continuation.";if(activeTask){saveTask("incomplete");$("resumeTaskBtn").classList.remove("hidden");}log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
  }catch(err){
   if(runId!==generationRunId)return;
-  if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}
-  else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}
+  if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask){saveTask("incomplete");$("resumeTaskBtn").classList.remove("hidden");}log("Generation paused · checkpoint saved.");}
+  else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask){saveTask("incomplete");$("resumeTaskBtn").classList.remove("hidden");}log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}
  }finally{
   if(runId===generationRunId){setBusy(false);if(abortController===controller)abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
  }
