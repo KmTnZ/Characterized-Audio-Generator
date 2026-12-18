@@ -18,7 +18,7 @@ export class AudioEngine{
  pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
  async play(project,from=0,onTick=()=>{}){
   if(!project.notes?.length)throw new Error("This project has no playable notes yet.");
-  await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;
+  await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;this.lastError=null;this.lastPlayback={startedAt:this.startedAt,scheduledStart:this.startedAt+.06,contextState:this.ctx.state,from,duration:project.duration,projectNoteCount:project.notes.length,scheduledNotes:0,failedNotes:0,activeNodes:0,firstNotes:[],masterInitial:project.master?.gain??.82,automation:(project.automation||[]).filter(a=>a.target==="master.gain").map(a=>({time:a.time,value:a.value}))};
   const start=this.ctx.currentTime+.06;
   this.master.gain.cancelScheduledValues(this.ctx.currentTime);
   this.master.gain.setValueAtTime(.58,this.ctx.currentTime);
