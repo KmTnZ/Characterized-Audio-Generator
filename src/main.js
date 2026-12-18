@@ -118,15 +118,17 @@ function renderLibrary(){
   actions.append(open,remove);row.append(meta,actions);host.append(row);
  }
 }
-function saveCurrentToLibrary(){
+function saveCurrentToLibrary(silent=false){
+ const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
+ if(!hasWork)return false;
  const items=loadLibrary();const name=(project.name||"Untitled session").trim()||"Untitled session";
- // A Library entry is an immutable save slot, not the project identity.
- // Always create a fresh ID so saving later revisions never replaces older snapshots.
+ // Save an immutable snapshot and remove this project's now-obsolete autosave draft.
  const id=globalThis.crypto?.randomUUID?.()||("save-"+Date.now()+"-"+Math.random().toString(36).slice(2,10));
  const now=new Date().toISOString();
  const item={id,projectId:project.id||null,name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
- items.unshift(item);
- try{saveLibrary(items);renderLibrary();toast("New Library snapshot saved");}catch(e){toast("Library storage is full; export a backup first.");}
+ const next=[item,...items.filter(x=>x.id!=="autosave:"+project.id)];
+ try{saveLibrary(next);renderLibrary();if(!silent)toast("New Library snapshot saved");return true;}
+ catch(e){if(!silent)toast("Library storage is full; export a backup first.");return false;}
 }
 function showPendingTask(){
  let task=null;try{task=JSON.parse(localStorage.getItem(TASK_KEY)||"null");}catch{}
@@ -199,12 +201,20 @@ $("selectBtn").addEventListener("click",()=>{const a=Number($("selStart").value)
 $("captureBtn").addEventListener("click",()=>{const a=Math.max(0,playhead-2),b=Math.min(project.duration,a+6);selection={start:a,end:b};$("selStart").value=a.toFixed(1);$("selEnd").value=b.toFixed(1);render();toast("Clip range captured");});
 $("clearSelectionBtn").addEventListener("click",()=>{selection=null;render();});
 $("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=history.pop();render();$("undoBtn").disabled=!history.length;scheduleAutosave();log("Restored previous project snapshot.");});
-$("newBtn").addEventListener("click",()=>{if(!confirm("Create a new project? Export your current work first if you need it."))return;snapshot();project=createProject();playhead=0;selection=null;setPlaybackReady(false);render();scheduleAutosave();log("New project created.");});
+$("newBtn").addEventListener("click",()=>{
+ clearTimeout(autosaveTimer);
+ saveCurrentToLibrary(true);
+ if(busy&&abortController){saveTask("interrupted");abortController.abort();}
+ audio.stop();history=[];$("undoBtn").disabled=true;
+ project=createProject();playhead=0;selection=null;dragSelection=null;
+ completeReceived=false;setPlaybackReady(false);render();
+ log("New project created. Previous work was saved to Library.");
+});
 $("exportBtn").addEventListener("click",()=>{const blob=new Blob([exportProject(project)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=(project.name||"audio-project").toLowerCase().replace(/[^a-z0-9]+/g,"-")+".cag.json";a.click();URL.revokeObjectURL(url);toast("Project JSON exported");});
 $("importBtn").addEventListener("click",()=>$("importFile").click());
 $("libraryBtn").addEventListener("click",()=>{renderLibrary();$("libraryModal").classList.add("open");});
 $("closeLibrary").addEventListener("click",()=>$("libraryModal").classList.remove("open"));
-$("saveLibraryBtn").addEventListener("click",saveCurrentToLibrary);
+$("saveLibraryBtn").addEventListener("click",()=>saveCurrentToLibrary());
 $("resumeTaskBtn").addEventListener("click",resumePendingTask);
 $("importFile").addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const imported=importProject(await file.text());snapshot();project=imported;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();toast("Project imported");log("Imported "+file.name);}catch(err){toast("Import failed: "+err.message);}finally{e.target.value="";}});
 $("settingsBtn").addEventListener("click",()=>$("settingsModal").classList.add("open"));
