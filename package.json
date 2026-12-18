@@ -1,0 +1,10 @@
+{
+  "name": "characterized-audio-generator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/main.js && node --check src/project.js && node --check src/deepseek.js && node --check src/audio-engine.js"
+  }
+}
