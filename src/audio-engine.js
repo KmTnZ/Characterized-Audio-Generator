@@ -34,7 +34,7 @@ export class AudioEngine{
   const filter=this.ctx.createBiquadFilter(),gain=this.ctx.createGain(),shaper=this.ctx.createWaveShaper();
   filter.type="lowpass";filter.frequency.setValueAtTime(isBass?Math.min(2200,frequency*18):6200,at);filter.frequency.exponentialRampToValueAtTime(isBass?Math.min(900,frequency*8):4200,at+Math.max(.04,dur));filter.Q.value=isBass?2.1:.55;
   shaper.curve=isBass?distortionCurve(13):null;shaper.oversample="2x";
-  gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(peak,at+.012);gain.gain.setValueAtTime(peak,Math.max(at+.013,at+dur-.045));gain.gain.exponentialRampToValueAtTime(.0001,at+dur);
+  gain.gain.setValueAtTime(.0001,at);gain.gain.exponentialRampToValueAtTime(peak,at+.012);const holdUntil=Math.min(at+dur-.012,Math.max(at+.013,at+dur-.045));if(holdUntil>at+.012)gain.gain.setValueAtTime(peak,holdUntil);gain.gain.exponentialRampToValueAtTime(.0001,at+dur);
   const oscillators=[];
   const makeOsc=(type,freq,detune=0,level=1)=>{const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,at);o.detune.setValueAtTime(detune,at);g.gain.value=level;o.connect(g);g.connect(filter);o.start(at);o.stop(at+dur+.015);oscillators.push(o,g);};
   if(isBass){makeOsc(n.waveform||"sawtooth",frequency,-7,.42);makeOsc(n.waveform||"sawtooth",frequency,7,.42);makeOsc("sine",frequency/2,0,.28);}
