@@ -2,9 +2,9 @@ const NOTE=/^([A-G])(#|b)?(-?\d)$/;
 function pitchFrequency(pitch){const m=NOTE.exec(pitch||"");if(!m)return 55;const semis={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]]+(m[2]==="#"?1:m[2]==="b"?-1:0);return 440*Math.pow(2,((Number(m[3])+1)*12+semis-69)/12);}
 function distortionCurve(amount=18){const n=1024,curve=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/n-1;curve[i]=(1+amount)*x/(1+amount*Math.abs(x));}return curve;}
 export class AudioEngine{
- constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;}
+ constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;this.lastPlayback=null;this.lastError=null;}
  async init(){
-  if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();const resumePromise=this.ctx.state!=="running"?this.ctx.resume():Promise.resolve();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;await resumePromise;}
+  if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();const resumePromise=this.ctx.state!=="running"?this.ctx.resume():Promise.resolve();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);this.ctx.onstatechange=()=>{if(this.lastPlayback)this.lastPlayback.contextState=this.ctx.state;};const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;await resumePromise;}
   if(this.ctx.state!=="running"){await this.ctx.resume();if(this.ctx.state!=="running")throw new Error("Audio output is not running. Check the browser audio permission or media output.");}
  }
  async testTone(){
@@ -12,9 +12,9 @@ export class AudioEngine{
   this.master.gain.cancelScheduledValues(now);this.master.gain.setValueAtTime(.58,now);
   const osc=this.ctx.createOscillator(),gain=this.ctx.createGain();osc.type="sine";osc.frequency.setValueAtTime(440,now);
   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.14,now+.025);gain.gain.setValueAtTime(.14,now+.22);gain.gain.exponentialRampToValueAtTime(.0001,now+.42);
-  osc.connect(gain);gain.connect(this.master);osc.start(now);osc.stop(now+.44);this.active.push(osc,gain);
+  osc.connect(gain);gain.connect(this.master);osc.start(now);osc.stop(now+.44);this.active.push(osc,gain);this.lastPlayback={...(this.lastPlayback||{}),testToneAt:now,contextState:this.ctx.state};
  }
- stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
+ stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;if(this.lastPlayback)this.lastPlayback.stoppedAt=this.ctx?.currentTime??null;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
  pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
  async play(project,from=0,onTick=()=>{}){
   if(!project.notes?.length)throw new Error("This project has no playable notes yet.");
@@ -26,11 +26,11 @@ export class AudioEngine{
   let initial=project.master?.gain??.82;for(const p of points){if(p.time<=from)initial=p.value;}
   this.master.gain.cancelScheduledValues(start);this.master.gain.setValueAtTime(Math.max(0,Math.min(1,initial))*.58,start);
   for(const p of points){if(p.time>from)this.master.gain.setValueAtTime(Math.max(0,Math.min(1,p.value))*.58,start+p.time-from);}
-  for(const n of project.notes||[]){if(n.start+n.duration<from)continue;const at=start+Math.max(0,n.start-from),dur=Math.max(.035,n.duration-Math.max(0,from-n.start));if(n.lane==="drums")this.scheduleDrum(n,at,dur);else this.scheduleTone(n,at,dur);}
+  for(const n of project.notes||[]){if(n.start+n.duration<from)continue;const at=start+Math.max(0,n.start-from),dur=Math.max(.035,n.duration-Math.max(0,from-n.start));try{if(n.lane==="drums")this.scheduleDrum(n,at,dur);else this.scheduleTone(n,at,dur);this.lastPlayback.scheduledNotes++;if(this.lastPlayback.firstNotes.length<12)this.lastPlayback.firstNotes.push({lane:n.lane,pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity,frequency:n.frequency??null,scheduledAt:at});}catch(error){this.lastPlayback.failedNotes++;this.lastError=String(error?.message||error);}}this.lastPlayback.activeNodes=this.active.length;
   this.timer=setInterval(()=>{const t=this.offset+(this.ctx.currentTime-this.startedAt);this.onTick(t);if(t>=project.duration){this.stop();this.onTick(project.duration);}},40);
  }
  scheduleTone(n,at,dur){
-  const frequency=n.frequency||pitchFrequency(n.pitch),isBass=n.lane==="bass",peak=Math.max(.0001,Math.min(isBass ? .16 : .12,n.velocity*(isBass ? .2 : .14)));
+  const frequency=Number(n.frequency)||pitchFrequency(n.pitch),isBass=n.lane==="bass",velocity=Number.isFinite(Number(n.velocity))?Math.max(0,Math.min(1,Number(n.velocity))):.7,peak=Math.max(.0001,Math.min(isBass ? .16 : .12,velocity*(isBass ? .2 : .14)));
   const filter=this.ctx.createBiquadFilter(),gain=this.ctx.createGain(),shaper=this.ctx.createWaveShaper();
   filter.type="lowpass";filter.frequency.setValueAtTime(isBass?Math.min(2200,frequency*18):6200,at);filter.frequency.exponentialRampToValueAtTime(isBass?Math.min(900,frequency*8):4200,at+Math.max(.04,dur));filter.Q.value=isBass?2.1:.55;
   shaper.curve=isBass?distortionCurve(13):null;shaper.oversample="2x";
