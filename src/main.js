@@ -1,0 +1,68 @@
+import {AudioEngine} from "./audio-engine.js";
+import {createProject,applyEvent,validateEvent,exportProject,importProject} from "./project.js";
+import {DeepSeekClient,buildUserMessage} from "./deepseek.js";
+const $=id=>document.getElementById(id);
+const audio=new AudioEngine();
+let project=createProject(),playhead=0,selection=null,loop=false,busy=false,abortController=null,history=[],client=null;
+let chatMessages=[],lastReasoning="";
+const fmt=s=>{const m=Math.floor(s/60),sec=s%60;return String(m).padStart(2,"0")+":"+sec.toFixed(1).padStart(4,"0")};
+const toast=message=>{const el=$("toast");el.textContent=message;el.classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add("hidden"),2600)};
+function log(message){$("activity").textContent="• "+message+"\n"+$("activity").textContent.slice(0,3500);}
+function addMessage(role,text,cls=""){const el=document.createElement("div");el.className="message "+cls;const r=document.createElement("div");r.className="role";r.textContent=role;const p=document.createElement("p");p.textContent=text;el.append(r,p);$("feed").append(el);$("feed").scrollTop=$("feed").scrollHeight;return p;}
+function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;}
+function snapshot(){history.push(structuredClone(project));if(history.length>30)history.shift();$("undoBtn").disabled=!history.length;}
+function updateProject(mutator){snapshot();project=mutator(project);render();}
+function render(){
+ const d=Math.max(1,project.duration);$("projectName").textContent=project.name||"Untitled session";$("tempoLabel").textContent=project.tempo+" BPM";$("seek").max=d;$("timeReadout").textContent=fmt(playhead)+" / "+fmt(d);$("seek").value=playhead;$("playhead").style.left=(playhead/d*100)+"%";
+ const ruler=$("ruler");ruler.replaceChildren();for(let i=0;i<=8;i++){const s=document.createElement("span");s.textContent=fmt(d*i/8);ruler.append(s);}
+ document.querySelectorAll(".lane").forEach(l=>l.querySelectorAll(".note,.section,.selection-highlight").forEach(n=>n.remove()));
+ for(const sec of project.sections){const el=document.createElement("div");el.className="section";el.textContent=sec.name;el.style.left=(sec.start/d*100)+"%";el.style.width=(Math.max(.2,sec.end-sec.start)/d*100)+"%";$("timeline").append(el);}
+ for(const n of project.notes){const lane=document.querySelector('[data-lane="'+n.lane+'"]');if(!lane)continue;const el=document.createElement("div");el.className="note "+n.lane;el.style.left=(n.start/d*100)+"%";el.style.width=(Math.max(.035,n.duration)/d*100)+"%";el.title=n.pitch+" · "+n.start.toFixed(2)+"s";lane.append(el);}
+ if(selection){const el=document.createElement("div");el.className="selection-highlight";el.style.left=(selection.start/d*100)+"%";el.style.width=((selection.end-selection.start)/d*100)+"%";$("timeline").append(el);$("selectionLabel").textContent="Selected "+selection.start.toFixed(1)+"–"+selection.end.toFixed(1)+"s · "+(selection.end-selection.start).toFixed(1)+"s";}else $("selectionLabel").textContent="No active selection";
+ $("eventCount").textContent=project.notes.length+" events";
+}
+function applyIncoming(event){
+ if(event.type==="complete"){log("Model marked generation complete.");return;}
+ validateEvent(event);
+ // A generated batch is one undo step: snapshot only once per generation.
+ if(!applyIncoming.didSnapshot){snapshot();applyIncoming.didSnapshot=true;}
+ project=applyEvent(project,event);render();
+}
+applyIncoming.didSnapshot=false;
+function resetSnapshotFlag(){applyIncoming.didSnapshot=false;}
+async function generate(prompt){
+ if(busy){abortController?.abort();return;}
+ const key=$("apiKey").value.trim()||sessionStorage.getItem("ds-key")||"";
+ if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key first");return;}
+ client=new DeepSeekClient({apiKey:key,baseUrl:$("baseUrl").value.trim()||"https://api.deepseek.com",model:$("model").value});
+ chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","Planning composition…");let reasoningNode=null,reasoningText="",eventCount=0,errors=0;
+ abortController=new AbortController();setBusy(true);resetSnapshotFlag();log("Starting "+$("model").value+" stream");
+ try{
+  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(chunk){reasoningText+=chunk;if(!reasoningNode){reasoningNode=document.createElement("div");reasoningNode.className="reasoning";responseNode.parentElement.append(reasoningNode);}reasoningNode.textContent="Reasoning activity · "+reasoningText.slice(-1800);},onText(){responseNode.textContent="Receiving structured composition events…";},onEvent(event){try{applyIncoming(event);eventCount++;log("Applied "+event.type+" event"+(event.type==="note"?" · "+event.lane+" · "+event.pitch:""));}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
+  responseNode.textContent="Composition stream finished. "+eventCount+" events applied"+(errors?", "+errors+" issue(s) logged":"")+".";
+  chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});log("Stream complete · "+eventCount+" accepted events");
+ }catch(err){if(err.name==="AbortError"){responseNode.textContent="Generation stopped. Already-applied events were kept.";log("Generation cancelled by user.");}else{responseNode.textContent="Generation failed: "+err.message;log("ERROR: "+err.message);toast("Generation failed · check activity log");}}
+ finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;}
+}
+$("sendBtn").addEventListener("click",()=>{if(busy){abortController?.abort();return;}const text=$("promptInput").value.trim();if(!text)return;$("promptInput").value="";generate(text);});
+$("promptInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("sendBtn").click();}});
+$("playBtn").addEventListener("click",async()=>{try{if(audio.playing){audio.stop();$("playBtn").textContent="▶ Play";return;}await audio.play(project,playhead,t=>{playhead=Math.min(t,project.duration);$("seek").value=playhead;$("timeReadout").textContent=fmt(playhead)+" / "+fmt(project.duration);$("playhead").style.left=(playhead/project.duration*100)+"%";if(playhead>=project.duration){$("playBtn").textContent="▶ Play";if(loop){playhead=0;$("playBtn").click();}}});$("playBtn").textContent="Ⅱ Pause";}catch(e){toast(e.message);}});
+$("stopBtn").addEventListener("click",()=>{audio.stop();playhead=0;render();$("playBtn").textContent="▶ Play";});
+$("seek").addEventListener("input",e=>{playhead=Number(e.target.value);if(audio.playing){audio.stop();$("playBtn").textContent="▶ Play";}render();});
+$("loopBtn").addEventListener("click",()=>{loop=!loop;$("loopBtn").textContent=loop?"Loop on":"Loop off";});
+$("timeline").addEventListener("click",e=>{if(e.target.closest(".note"))return;const rect=$("timeline").getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));playhead=x*project.duration;if(audio.playing){audio.stop();$("playBtn").textContent="▶ Play";}render();});
+$("selectBtn").addEventListener("click",()=>{const a=Number($("selStart").value),b=Number($("selEnd").value);if(!Number.isFinite(a)||!Number.isFinite(b)||a<0||b<=a||b>project.duration){toast("Enter a valid range inside the project");return;}selection={start:a,end:b};render();});
+$("captureBtn").addEventListener("click",()=>{const a=Math.max(0,playhead-2),b=Math.min(project.duration,a+6);selection={start:a,end:b};$("selStart").value=a.toFixed(1);$("selEnd").value=b.toFixed(1);render();toast("Clip range captured");});
+$("clearSelectionBtn").addEventListener("click",()=>{selection=null;render();});
+$("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=history.pop();render();$("undoBtn").disabled=!history.length;log("Restored previous project snapshot.");});
+$("newBtn").addEventListener("click",()=>{if(!confirm("Create a new project? Export your current work first if you need it."))return;snapshot();project=createProject();playhead=0;selection=null;render();log("New project created.");});
+$("exportBtn").addEventListener("click",()=>{const blob=new Blob([exportProject(project)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=(project.name||"audio-project").toLowerCase().replace(/[^a-z0-9]+/g,"-")+".cag.json";a.click();URL.revokeObjectURL(url);toast("Project JSON exported");});
+$("importBtn").addEventListener("click",()=>$("importFile").click());
+$("importFile").addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const imported=importProject(await file.text());snapshot();project=imported;playhead=0;selection=null;render();toast("Project imported");log("Imported "+file.name);}catch(err){toast("Import failed: "+err.message);}finally{e.target.value="";}});
+$("settingsBtn").addEventListener("click",()=>$("settingsModal").classList.add("open"));
+$("closeSettings").addEventListener("click",()=>$("settingsModal").classList.remove("open"));
+$("saveSettings").addEventListener("click",()=>{const key=$("apiKey").value.trim();if(!key){toast("Enter an API key");return;}if($("rememberKey").checked){localStorage.setItem("cag-deepseek-key",key);sessionStorage.removeItem("ds-key");}else{sessionStorage.setItem("ds-key",key);localStorage.removeItem("cag-deepseek-key");}client=new DeepSeekClient({apiKey:key,baseUrl:$("baseUrl").value.trim(),model:$("model").value});$("settingsModal").classList.remove("open");$("connectionText").textContent="Key configured";toast("Settings saved in this browser");});
+$("clearKey").addEventListener("click",()=>{sessionStorage.removeItem("ds-key");localStorage.removeItem("cag-deepseek-key");$("apiKey").value="";client=null;$("connectionText").textContent="Not connected";$("sendBtn").disabled=false;toast("Local API key cleared");});
+const saved=localStorage.getItem("cag-deepseek-key")||sessionStorage.getItem("ds-key");if(saved){$("apiKey").value=saved;client=new DeepSeekClient({apiKey:saved});$("connectionText").textContent="Key configured";}
+$("sendBtn").disabled=!client;
+render();log("Workspace ready. Add your DeepSeek API key in Settings to generate music.");
