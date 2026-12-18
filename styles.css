@@ -23,3 +23,9 @@
 .agent-live-item-body{display:grid;gap:2px;min-width:0}
 .agent-live-item-body strong{font-size:10px;color:#e4dfee;font-weight:550}
 .agent-live-item-body span{color:#92909a;overflow-wrap:anywhere}
+
+.agent-live-narrative{font-size:14px;line-height:1.75;color:var(--text,#e9e9eb);white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 10px;min-height:0}
+.agent-live-narrative:empty{display:none}
+.agent-live-narrative:not(:empty)::after{content:"";display:inline-block;width:6px;height:14px;margin-left:3px;vertical-align:-2px;background:var(--accent,#b5a4ff);border-radius:2px;animation:agent-caret 1s steps(2,end) infinite}
+@keyframes agent-caret{50%{opacity:0}}
+.agent-live.is-complete .agent-live-narrative::after{display:none}
