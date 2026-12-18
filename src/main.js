@@ -12,6 +12,68 @@ const fmt=s=>{const m=Math.floor(s/60),sec=s%60;return String(m).padStart(2,"0")
 const toast=message=>{const el=$("toast");el.textContent=message;el.classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add("hidden"),2600)};
 function log(message){$("activity").textContent="• "+message+"\n"+$("activity").textContent.slice(0,3500);}
 function addMessage(role,text,cls=""){const el=document.createElement("div");el.className="message "+cls;const r=document.createElement("div");r.className="role";r.textContent=role;const p=document.createElement("p");p.textContent=text;el.append(r,p);$("feed").append(el);$("feed").scrollTop=$("feed").scrollHeight;return p;}
+function createAgentStream(message){
+ const card=document.createElement("div");card.className="agent-live";
+ const head=document.createElement("div");head.className="agent-live-head";
+ const label=document.createElement("span");label.className="agent-live-label";label.textContent="LIVE OUTPUT";
+ const status=document.createElement("span");status.className="agent-live-status";status.innerHTML='<i></i><span>Working</span>';
+ head.append(label,status);
+ const summary=document.createElement("div");summary.className="agent-live-summary";summary.textContent="Preparing the arrangement…";
+ const stats=document.createElement("div");stats.className="agent-live-stats";
+ const sections=document.createElement("div");sections.className="agent-live-sections";
+ const feed=document.createElement("div");feed.className="agent-live-feed";
+ card.append(head,summary,stats,sections,feed);message.parentElement.append(card);
+ return {card,summary,stats,sections,feed,status,notesSinceUpdate:0,totalNotes:0,items:0};
+}
+function updateAgentStream(view,event){
+ if(!view)return;
+ const add=(label,detail="")=>{
+  const row=document.createElement("div");row.className="agent-live-item";
+  const dot=document.createElement("span");dot.className="agent-live-item-dot";
+  const body=document.createElement("div");body.className="agent-live-item-body";
+  const title=document.createElement("strong");title.textContent=label;body.append(title);
+  if(detail){const sub=document.createElement("span");sub.textContent=detail;body.append(sub);}
+  row.append(dot,body);view.feed.append(row);view.items++;
+  while(view.feed.children.length>9)view.feed.firstElementChild.remove();
+ };
+ if(event.type==="project"){
+  view.summary.textContent="Setting up "+event.name+" · "+event.tempo+" BPM";
+  add("Project initialized",event.name+" · "+event.tempo+" BPM · "+event.duration+" seconds");
+ }else if(event.type==="section"){
+  view.summary.textContent="Arranging "+event.name.toLowerCase()+" section";
+  const item=document.createElement("span");item.className="agent-live-chip";item.textContent=event.name+" · "+fmt(event.start)+"–"+fmt(event.end);view.sections.append(item);
+  while(view.sections.children.length>7)view.sections.firstElementChild.remove();
+  add("Section arranged",event.name+" · "+fmt(event.start)+"–"+fmt(event.end));
+ }else if(event.type==="note"){
+  view.totalNotes++;view.notesSinceUpdate++;
+  if(view.notesSinceUpdate===1)view.summary.textContent="Writing instrumental parts";
+  if(view.notesSinceUpdate>=16){
+   add("Instrumental phrase added",view.notesSinceUpdate+" events · "+view.totalNotes+" notes so far");
+   view.notesSinceUpdate=0;
+  }
+ }else if(event.type==="region_replace"){
+  view.summary.textContent="Reworking selected arrangement";
+  add("Arrangement region replaced",fmt(event.start)+"–"+fmt(event.end)+" · "+(event.notes?.length||0)+" notes");
+ }else if(event.type==="automation"){
+  view.summary.textContent="Shaping dynamics and transitions";
+  add("Automation updated",event.target+" · "+event.time.toFixed(1)+"s");
+ }else if(event.type==="complete"){
+  if(view.notesSinceUpdate)add("Final instrumental phrase",view.notesSinceUpdate+" events · "+view.totalNotes+" notes total");
+  view.notesSinceUpdate=0;view.summary.textContent="Finishing and validating the composition";
+  view.status.classList.add("is-finishing");view.status.lastElementChild.textContent="Finalizing";
+ }
+ view.stats.textContent=view.totalNotes+" notes · "+project.sections.length+" sections · "+eventCountSafe(view.items)+" recent updates";
+ $("feed").scrollTop=$("feed").scrollHeight;
+}
+function eventCountSafe(n){return n;}
+function finishAgentStream(view,ok){
+ if(!view)return;
+ view.status.classList.remove("is-finishing");
+ view.status.classList.toggle("is-done",ok);
+ view.status.lastElementChild.textContent=ok?"Complete":"Paused";
+ view.card.classList.toggle("is-complete",ok);
+ if(!ok)view.summary.textContent="Generation paused · saved work is available to continue";
+}
 function updatePlaybackControls(){const locked=busy||!playbackReady;for(const id of ["playBtn","stopBtn","seek","loopBtn"])$(id).disabled=locked;$("playbackStatus").textContent=busy?(completeReceived?"Finalizing · playback unavailable":"Thinking / generating · playback unavailable"):playbackReady?"Ready to play":"Not ready · playback unavailable";$("playbackStatus").classList.toggle("unavailable",locked);}
 function setPlaybackReady(v){playbackReady=Boolean(v);updatePlaybackControls();}
 function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;updatePlaybackControls();}
@@ -85,14 +147,14 @@ async function generate(prompt,options={}){
  if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key first");return;}
  const model=options.model||$("model").value,baseUrl=options.baseUrl||$("baseUrl").value.trim()||"https://api.deepseek.com";
  client=new DeepSeekClient({apiKey:key,baseUrl,model});
- chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","Planning composition…");let reasoningNode=null,eventCount=0,errors=0;
+ chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","");const agentView=createAgentStream(responseNode);let reasoningNode=null,eventCount=0,errors=0;
  audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;abortController=new AbortController();setBusy(true);resetSnapshotFlag();
  activeTask=options.resume?{...(activeTask||{}),prompt:options.originalPrompt||prompt,model,baseUrl,startedAt:activeTask?.startedAt||new Date().toISOString(),status:"running"}:{prompt,model,baseUrl,startedAt:new Date().toISOString(),status:"running"};
  saveTask("running");log("Starting "+model+" stream · playback locked");
  try{
-  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){if(!reasoningNode){reasoningNode=document.createElement("div");reasoningNode.className="reasoning";responseNode.parentElement.append(reasoningNode);}reasoningNode.textContent="Deep reasoning in progress · evaluating arrangement, groove and sound design…";},onText(){if(!reasoningNode)responseNode.textContent="Receiving structured composition events · "+eventCount+" applied…";},onEvent(event){try{applyIncoming(event);eventCount++;scheduleTaskSave();responseNode.textContent=event.type==="complete"?"Finalizing composition…":"Building arrangement · "+eventCount+" events applied · "+project.notes.length+" notes";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
-  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved to Library for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
- }catch(err){if(err.name==="AbortError"){responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}else{responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}}
+  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){if(!reasoningNode){reasoningNode=document.createElement("div");reasoningNode.className="reasoning";responseNode.parentElement.append(reasoningNode);}reasoningNode.textContent="Analyzing musical direction and planning the arrangement";agentView.summary.textContent="Analyzing musical direction…";},onText(){agentView.status.lastElementChild.textContent="Streaming";},onEvent(event){try{applyIncoming(event);eventCount++;scheduleTaskSave();updateAgentStream(agentView,event);responseNode.textContent=event.type==="complete"?"Composition structure received. Validating…":"Live composition · "+eventCount+" events applied";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
+  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved to Library for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
+ }catch(err){if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}}
  finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
 }
 $("sendBtn").addEventListener("click",()=>{if(busy){abortController?.abort();return;}const text=$("promptInput").value.trim();if(!text)return;$("promptInput").value="";generate(text);});
