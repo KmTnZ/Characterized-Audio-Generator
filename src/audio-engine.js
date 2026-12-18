@@ -19,7 +19,7 @@ export class AudioEngine{
   this.timer=setInterval(()=>{const t=this.offset+(this.ctx.currentTime-this.startedAt);this.onTick(t);if(t>=project.duration){this.stop();this.onTick(project.duration);}},40);
  }
  scheduleTone(n,at,dur){
-  const frequency=n.frequency||pitchFrequency(n.pitch),isBass=n.lane==="bass",peak=Math.max(.0001,Math.min(isBass?.16:.12,n.velocity*(isBass?.2:.14)));
+  const frequency=n.frequency||pitchFrequency(n.pitch),isBass=n.lane==="bass",peak=Math.max(.0001,Math.min(isBass ? .16 : .12,n.velocity*(isBass ? .2 : .14)));
   const filter=this.ctx.createBiquadFilter(),gain=this.ctx.createGain(),shaper=this.ctx.createWaveShaper();
   filter.type="lowpass";filter.frequency.setValueAtTime(isBass?Math.min(2200,frequency*18):6200,at);filter.frequency.exponentialRampToValueAtTime(isBass?Math.min(900,frequency*8):4200,at+Math.max(.04,dur));filter.Q.value=isBass?2.1:.55;
   shaper.curve=isBass?distortionCurve(13):null;shaper.oversample="2x";
