@@ -80,6 +80,9 @@ function setPlaybackReady(v){playbackReady=Boolean(v);updatePlaybackControls();}
 function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;updatePlaybackControls();}
 function snapshot(){history.push(structuredClone(project));if(history.length>30)history.shift();$("undoBtn").disabled=!history.length;}
 function saveAutosaveNow(){
+ // Do not create Library clutter for the automatically initialized blank workspace.
+ const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
+ if(!hasWork)return;
  try{
   const items=loadLibrary(),id="autosave:"+project.id,name=(project.name||"Untitled session").trim()||"Untitled session",now=new Date().toISOString();
   const item={id,projectId:project.id||null,kind:"autosave",name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
