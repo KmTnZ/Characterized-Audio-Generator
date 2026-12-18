@@ -46,7 +46,7 @@ export class AudioEngine{
   gain.gain.setValueAtTime(Math.max(.0001,level),at);gain.gain.exponentialRampToValueAtTime(.0001,at+Math.max(.025,dur));source.connect(filter);filter.connect(gain);gain.connect(this.master);source.start(at);source.stop(at+Math.max(.03,dur)+.01);this.active.push(source,filter,gain);
  }
  scheduleDrum(n,at,dur){
-  const kind=(n.pitch||"kick").toLowerCase(),v=Math.max(.05,Math.min(1,n.velocity));
+  const kind=(n.pitch||"kick").toLowerCase(),rawVelocity=Number(n.velocity),v=Number.isFinite(rawVelocity)?Math.max(.05,Math.min(1,rawVelocity)):.7;
   if(kind.includes("kick")){
    const o=this.ctx.createOscillator(),g=this.ctx.createGain(),click=this.ctx.createOscillator(),cg=this.ctx.createGain();o.type="sine";o.frequency.setValueAtTime(n.frequency||145,at);o.frequency.exponentialRampToValueAtTime(43,at+.14);g.gain.setValueAtTime(v*.48,at);g.gain.exponentialRampToValueAtTime(.0001,at+.32);click.type="triangle";click.frequency.setValueAtTime(1100,at);cg.gain.setValueAtTime(v*.07,at);cg.gain.exponentialRampToValueAtTime(.0001,at+.012);o.connect(g);g.connect(this.master);click.connect(cg);cg.connect(this.master);o.start(at);o.stop(at+.34);click.start(at);click.stop(at+.02);this.active.push(o,g,click,cg);return;
   }
