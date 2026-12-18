@@ -29,3 +29,6 @@
 .agent-live-narrative:not(:empty)::after{content:"";display:inline-block;width:6px;height:14px;margin-left:3px;vertical-align:-2px;background:var(--accent,#b5a4ff);border-radius:2px;animation:agent-caret 1s steps(2,end) infinite}
 @keyframes agent-caret{50%{opacity:0}}
 .agent-live.is-complete .agent-live-narrative::after{display:none}
+
+.transport #copyDebugBtn{white-space:nowrap}
+@media(max-width:850px){.transport{flex-wrap:wrap}.transport #copyDebugBtn{flex:1}}
