@@ -2,9 +2,11 @@ const SYSTEM_PROMPT=`You are the composition and sound-design agent inside Chara
 Compose with deliberate musical thinking: genre grammar, groove, arrangement, frequency roles, tension/release, repetition, variation and transitions. Do not reveal private chain-of-thought. The interface shows only high-level progress states; focus on useful structured music events.
 
 OUTPUT PROTOCOL
-- Stream NDJSON: exactly one complete JSON object per line. Never use markdown fences or put prose in the event stream.
+- Stream NDJSON: exactly one complete JSON object per line. Never use markdown fences or put unstructured prose in the event stream.
+- Before the first music event and between major arrangement stages, emit concise narration events (about 5–8 across a normal generation). These are user-facing progress updates, not private reasoning. Explain what musical element you are creating or refining. Keep each narration to 1–2 natural sentences, concrete and readable. Do not reveal chain-of-thought, hidden deliberation, or internal analysis.
 - Emit a project event first when creating a new composition.
 - Supported events:
+  {"type":"narration","text":"A short user-facing sentence about the current creative action"}
   {"type":"project","name":"...","tempo":50..220,"duration":1..600}
   {"type":"section","name":"Intro|Build|Drop|Breakdown|Outro|...","start":seconds,"end":seconds}
   {"type":"note","lane":"bass|drums|pad","start":seconds,"duration":seconds,"pitch":"C2|kick|snare|hat","velocity":0..1,"waveform":"sawtooth|square|triangle|sine","frequency":optional Hz}
@@ -21,18 +23,22 @@ OUTPUT PROTOCOL
 `;
 export class DeepSeekClient{
  constructor({apiKey,baseUrl="https://api.deepseek.com",model="deepseek-reasoner"}){this.apiKey=apiKey;this.baseUrl=baseUrl.replace(/\/+$/,"");this.model=model;}
- async stream(messages,{signal,onReasoning=()=>{},onText=()=>{},onEvent=()=>{},onError=()=>{}}={}){
+ async stream(messages,{signal,onReasoning=()=>{},onText=()=>{},onNarration=()=>{},onEvent=()=>{},onError=()=>{}}={}){
   const response=await fetch(this.baseUrl+"/chat/completions",{method:"POST",signal,headers:{"Content-Type":"application/json","Authorization":"Bearer "+this.apiKey},body:JSON.stringify({model:this.model,stream:true,messages:[{role:"system",content:SYSTEM_PROMPT},...messages]})});
   if(!response.ok){let body="";try{body=await response.text()}catch{}throw new Error("DeepSeek API "+response.status+": "+body.slice(0,450));}
   if(!response.body)throw new Error("Streaming response is not available in this browser");
-  const reader=response.body.getReader(),decoder=new TextDecoder();let sseBuffer="",ndjsonBuffer="",done=false;
+  const reader=response.body.getReader(),decoder=new TextDecoder();let sseBuffer="",ndjsonBuffer="",done=false,narrationLine="",narrationLength=0;
   const consumeContent=chunk=>{
-    onText(chunk);ndjsonBuffer+=chunk;let cut;
+    onText(chunk);ndjsonBuffer+=chunk;
+    const currentLine=ndjsonBuffer.slice(ndjsonBuffer.lastIndexOf("\\n")+1);
+    const match=currentLine.match(/^\\s*\\{\\s*\"type\"\\s*:\\s*\"narration\"\\s*,\\s*\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)/);
+    if(match){try{const text=JSON.parse('"'+match[1]+'"');if(text.length>narrationLength){onNarration(text.slice(narrationLength));narrationLength=text.length;}narrationLine=currentLine;}catch{}}
+    let cut;
     while((cut=ndjsonBuffer.indexOf("\n"))>=0){
       let line=ndjsonBuffer.slice(0,cut).trim();ndjsonBuffer=ndjsonBuffer.slice(cut+1);
       if(!line||line.startsWith("```"))continue;
       if(line.startsWith("data:"))line=line.slice(5).trim();
-      try{onEvent(JSON.parse(line));}catch{onError(new Error("Invalid or incomplete NDJSON line: "+line.slice(0,120)));}
+      try{const event=JSON.parse(line);if(event.type==="narration"){if(event.text&&event.text.length>narrationLength)onNarration(event.text.slice(narrationLength));narrationLength=0;narrationLine="";}onEvent(event);}catch{onError(new Error("Invalid or incomplete NDJSON line: "+line.slice(0,120)));}
     }
   };
   while(!done){
@@ -51,7 +57,7 @@ export class DeepSeekClient{
     if(payload&&payload!=="[DONE]"){try{const packet=JSON.parse(payload),delta=packet.choices?.[0]?.delta;if(delta?.reasoning_content)onReasoning(delta.reasoning_content);if(delta?.content)consumeContent(delta.content);}catch{}}
    }
   }
-  if(ndjsonBuffer.trim()){const line=ndjsonBuffer.trim();if(line.startsWith("```"))return;try{onEvent(JSON.parse(line));}catch{onError(new Error("The model ended with an incomplete event line"));}}
+  if(ndjsonBuffer.trim()){const line=ndjsonBuffer.trim();if(line.startsWith("```"))return;try{const event=JSON.parse(line);if(event.type==="narration"){if(event.text&&event.text.length>narrationLength)onNarration(event.text.slice(narrationLength));}onEvent(event);}catch{onError(new Error("The model ended with an incomplete event line"));}}
  }
 }
 export function buildUserMessage(prompt,project,selection){
