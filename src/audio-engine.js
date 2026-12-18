@@ -8,6 +8,7 @@ export class AudioEngine{
   if(this.ctx.state==="suspended")await this.ctx.resume();
  }
  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
+ pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
  async play(project,from=0,onTick=()=>{}){
   await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;
   const start=this.ctx.currentTime+.06;
