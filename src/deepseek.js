@@ -31,7 +31,7 @@ export class DeepSeekClient{
   const consumeContent=chunk=>{
     onText(chunk);ndjsonBuffer+=chunk;
     const currentLine=ndjsonBuffer.slice(ndjsonBuffer.lastIndexOf("\n")+1);
-    const match=currentLine.match(/^\\s*\\{\\s*\"type\"\\s*:\\s*\"narration\"\\s*,\\s*\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)/);
+    const match=currentLine.match(/^\s*\{\s*"type"\s*:\s*"narration"\s*,\s*"text"\s*:\s*"((?:\\.|[^"\\])*)/);
     if(match){try{const text=JSON.parse('"'+match[1]+'"');if(text.length>narrationLength){onNarration(text.slice(narrationLength));narrationLength=text.length;}narrationLine=currentLine;}catch{}}
     let cut;
     while((cut=ndjsonBuffer.indexOf("\n"))>=0){
