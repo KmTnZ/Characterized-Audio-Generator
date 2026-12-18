@@ -31,7 +31,7 @@ The model streams newline-delimited JSON (NDJSON). Each complete line is parsed,
 - `project`: project name, tempo and duration.
 - `section`: named arrangement section.
 - `note`: timed bass, drum or pad event.
-- `automation`: supported parameter automation.
+- `automation`: master gain automation.
 - `region_replace`: atomically replace notes and sections inside a time range.
 - `complete`: mark the end of a composition.
 
