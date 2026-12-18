@@ -44,6 +44,13 @@ export class DeepSeekClient{
       try{const packet=JSON.parse(payload),delta=packet.choices?.[0]?.delta;if(delta?.reasoning_content)onReasoning(delta.reasoning_content);if(delta?.content)consumeContent(delta.content);}catch{}
     }
   }
+  if(sseBuffer.trim()){
+   const line=sseBuffer.trim();
+   if(line.startsWith("data:")){
+    const payload=line.slice(5).trim();
+    if(payload&&payload!=="[DONE]"){try{const packet=JSON.parse(payload),delta=packet.choices?.[0]?.delta;if(delta?.reasoning_content)onReasoning(delta.reasoning_content);if(delta?.content)consumeContent(delta.content);}catch{}}
+   }
+  }
   if(ndjsonBuffer.trim()){const line=ndjsonBuffer.trim();if(line.startsWith("```"))return;try{onEvent(JSON.parse(line));}catch{onError(new Error("The model ended with an incomplete event line"));}}
  }
 }
