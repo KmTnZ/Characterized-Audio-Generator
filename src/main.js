@@ -203,7 +203,8 @@ $("clearSelectionBtn").addEventListener("click",()=>{selection=null;render();});
 $("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=history.pop();render();$("undoBtn").disabled=!history.length;scheduleAutosave();log("Restored previous project snapshot.");});
 $("newBtn").addEventListener("click",()=>{
  clearTimeout(autosaveTimer);
- saveCurrentToLibrary(true);
+ const hasWork=project.notes.length>0||project.sections.length>0||project.automation.length>0;
+ if(hasWork&&!saveCurrentToLibrary(true)){toast("Could not save the current project. New project was not created.");return;}
  if(busy&&abortController){saveTask("interrupted");abortController.abort();}
  audio.stop();history=[];$("undoBtn").disabled=true;
  project=createProject();playhead=0;selection=null;dragSelection=null;
