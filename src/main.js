@@ -107,7 +107,7 @@ function renderLibrary(){
   const row=document.createElement("div");row.className="library-item";
   const meta=document.createElement("div");meta.className="library-meta";
   const name=document.createElement("strong");name.textContent=item.name;
-  const info=document.createElement("span");info.textContent=(item.noteCount||0)+" events · "+new Date(item.updatedAt).toLocaleString();
+  const info=document.createElement("span");info.textContent=(item.kind==="autosave"?"Autosaved draft":"Saved snapshot")+" · "+(item.noteCount||0)+" events · "+new Date(item.updatedAt).toLocaleString();
   meta.append(name,info);
   const actions=document.createElement("div");actions.className="library-actions";
   const open=document.createElement("button");open.textContent="Open";open.addEventListener("click",()=>{try{const next=importProject(item.data);if(busy)abortController?.abort();snapshot();project=next;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();$("libraryModal").classList.remove("open");toast("Project opened from Library");}catch(e){toast("Could not open project: "+e.message);}});
