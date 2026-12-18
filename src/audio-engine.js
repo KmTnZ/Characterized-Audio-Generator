@@ -5,13 +5,16 @@ export class AudioEngine{
  constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;}
  async init(){
   if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;}
-  if(this.ctx.state==="suspended")await this.ctx.resume();
+  if(this.ctx.state!=="running"){await this.ctx.resume();if(this.ctx.state!=="running")throw new Error("Audio output is not running. Check the browser audio permission or media output.");}
  }
  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
  pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
  async play(project,from=0,onTick=()=>{}){
+  if(!project.notes?.length)throw new Error("This project has no playable notes yet.");
   await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;
   const start=this.ctx.currentTime+.06;
+  this.master.gain.cancelScheduledValues(this.ctx.currentTime);
+  this.master.gain.setValueAtTime(.58,this.ctx.currentTime);
   const points=(project.automation||[]).filter(a=>a.target==="master.gain").sort((a,b)=>a.time-b.time);
   let initial=project.master?.gain??.82;for(const p of points){if(p.time<=from)initial=p.value;}
   this.master.gain.cancelScheduledValues(start);this.master.gain.setValueAtTime(Math.max(0,Math.min(1,initial))*.58,start);
