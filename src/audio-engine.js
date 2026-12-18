@@ -54,4 +54,14 @@ export class AudioEngine{
   if(kind.includes("snare")){this.scheduleNoise(at,Math.min(.22,dur||.16),"highpass",1500,v*.2);const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type="triangle";o.frequency.setValueAtTime(185,at);g.gain.setValueAtTime(v*.12,at);g.gain.exponentialRampToValueAtTime(.0001,at+.11);o.connect(g);g.connect(this.master);o.start(at);o.stop(at+.12);this.active.push(o,g);return;}
   this.scheduleNoise(at,Math.min(.12,dur||.08),"highpass",4000,v*.1);
  }
+ getDebugSnapshot(project=null,playhead=0){
+  const ctx=this.ctx,notes=project?.notes||[];
+  return {
+   context:{state:ctx?.state??"not-created",sampleRate:ctx?.sampleRate??null,currentTime:ctx?.currentTime??null,baseLatency:ctx?.baseLatency??null,outputLatency:ctx?.outputLatency??null,visibility:document.visibilityState},
+   masterGain:ctx&&this.master?{value:this.master.gain.value,defaultValue:this.master.gain.defaultValue}:null,
+   playback:{playing:this.playing,offset:this.offset,startedAt:this.startedAt,activeNodes:this.active.length,last:this.lastPlayback,lastError:this.lastError},
+   project:project?{name:project.name,duration:project.duration,noteCount:notes.length,sectionCount:project.sections?.length??0,lanes:notes.reduce((o,n)=>(o[n.lane]=(o[n.lane]||0)+1,o),{}),noteTiming:{minStart:Math.min(...notes.map(n=>n.start),Infinity),maxEnd:Math.max(...notes.map(n=>n.start+n.duration),0)},velocity:{missing:notes.filter(n=>!Number.isFinite(Number(n.velocity))).length,min:Math.min(...notes.map(n=>Number(n.velocity)||0),Infinity),max:Math.max(...notes.map(n=>Number(n.velocity)||0),0)}}:null,
+   playhead
+  };
+ }
 }
