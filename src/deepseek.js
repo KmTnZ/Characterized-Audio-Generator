@@ -30,7 +30,7 @@ export class DeepSeekClient{
   const reader=response.body.getReader(),decoder=new TextDecoder();let sseBuffer="",ndjsonBuffer="",done=false,narrationLine="",narrationLength=0;
   const consumeContent=chunk=>{
     onText(chunk);ndjsonBuffer+=chunk;
-    const currentLine=ndjsonBuffer.slice(ndjsonBuffer.lastIndexOf("\\n")+1);
+    const currentLine=ndjsonBuffer.slice(ndjsonBuffer.lastIndexOf("\n")+1);
     const match=currentLine.match(/^\\s*\\{\\s*\"type\"\\s*:\\s*\"narration\"\\s*,\\s*\"text\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)/);
     if(match){try{const text=JSON.parse('"'+match[1]+'"');if(text.length>narrationLength){onNarration(text.slice(narrationLength));narrationLength=text.length;}narrationLine=currentLine;}catch{}}
     let cut;
