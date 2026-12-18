@@ -134,6 +134,7 @@ async function resumePendingTask(){
  const task=activeTask;if(!task||busy)return;
  const key=$("apiKey").value.trim()||sessionStorage.getItem("ds-key")||localStorage.getItem("cag-deepseek-key")||"";
  if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key to resume the unfinished task");return;}
+ if(task.project){try{project=importProject(task.project);playhead=0;selection=null;render();setPlaybackReady(false);scheduleAutosave();}catch(e){toast("Saved task project could not be restored: "+e.message);return;}}
  chatMessages=Array.isArray(task.messages)?task.messages:[];
  const original=task.prompt||"the previous composition";
  const continuation="Continue the unfinished composition request: "+original+". Continue from the current saved project state. Preserve all valid existing material, do not restart or duplicate completed sections, and emit only the remaining structured NDJSON events followed by complete.";
