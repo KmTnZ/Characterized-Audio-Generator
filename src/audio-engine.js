@@ -4,8 +4,15 @@ function distortionCurve(amount=18){const n=1024,curve=new Float32Array(n);for(l
 export class AudioEngine{
  constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;}
  async init(){
-  if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;}
+  if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();const resumePromise=this.ctx.state!=="running"?this.ctx.resume():Promise.resolve();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;await resumePromise;}
   if(this.ctx.state!=="running"){await this.ctx.resume();if(this.ctx.state!=="running")throw new Error("Audio output is not running. Check the browser audio permission or media output.");}
+ }
+ async testTone(){
+  await this.init();const now=this.ctx.currentTime;
+  this.master.gain.cancelScheduledValues(now);this.master.gain.setValueAtTime(.58,now);
+  const osc=this.ctx.createOscillator(),gain=this.ctx.createGain();osc.type="sine";osc.frequency.setValueAtTime(440,now);
+  gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.14,now+.025);gain.gain.setValueAtTime(.14,now+.22);gain.gain.exponentialRampToValueAtTime(.0001,now+.42);
+  osc.connect(gain);gain.connect(this.master);osc.start(now);osc.stop(now+.44);this.active.push(osc,gain);
  }
  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
  pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
