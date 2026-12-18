@@ -9,7 +9,6 @@ export class AudioEngine{
  }
  async testTone(){
   await this.init();const now=this.ctx.currentTime;
-  this.master.gain.cancelScheduledValues(now);this.master.gain.setValueAtTime(.58,now);
   const osc=this.ctx.createOscillator(),gain=this.ctx.createGain();osc.type="sine";osc.frequency.setValueAtTime(440,now);
   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.14,now+.025);gain.gain.setValueAtTime(.14,now+.22);gain.gain.exponentialRampToValueAtTime(.0001,now+.42);
   osc.connect(gain);gain.connect(this.ctx.destination);osc.start(now);osc.stop(now+.44);this.trackNodes([osc,gain],[osc]);this.lastPlayback={...(this.lastPlayback||{}),testToneAt:now,contextState:this.ctx.state};
