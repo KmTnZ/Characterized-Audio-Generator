@@ -4,8 +4,10 @@ import {DeepSeekClient,buildUserMessage} from "./deepseek.js";
 const $=id=>document.getElementById(id);
 const audio=new AudioEngine();
 const AUTOSAVE_KEY="cag-project-autosave-v1";
+const LIBRARY_KEY="cag-library-v1";
+const TASK_KEY="cag-pending-task-v1";
 let project=createProject(),playhead=0,selection=null,dragSelection=null,suppressTimelineClick=false,loop=false,busy=false,playbackReady=false,completeReceived=false,abortController=null,history=[],client=null;
-let chatMessages=[],autosaveTimer=null;
+let chatMessages=[],autosaveTimer=null,taskSaveTimer=null,activeTask=null;
 const fmt=s=>{const m=Math.floor(s/60),sec=s%60;return String(m).padStart(2,"0")+":"+sec.toFixed(1).padStart(4,"0")};
 const toast=message=>{const el=$("toast");el.textContent=message;el.classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add("hidden"),2600)};
 function log(message){$("activity").textContent="• "+message+"\n"+$("activity").textContent.slice(0,3500);}
@@ -15,7 +17,51 @@ function setPlaybackReady(v){playbackReady=Boolean(v);updatePlaybackControls();}
 function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;updatePlaybackControls();}
 function snapshot(){history.push(structuredClone(project));if(history.length>30)history.shift();$("undoBtn").disabled=!history.length;}
 function scheduleAutosave(){
- clearTimeout(autosaveTimer);autosaveTimer=setTimeout(()=>{try{localStorage.setItem(AUTOSAVE_KEY,exportProject(project));log("Local autosave complete.");}catch(e){log("Autosave unavailable: browser storage may be full.");}},450);
+ clearTimeout(autosaveTimer);autosaveTimer=setTimeout(()=>{try{localStorage.setItem(AUTOSAVE_KEY,exportProject(project));}catch(e){log("Autosave unavailable: browser storage may be full.");}},350);
+}
+function saveTask(status=activeTask?.status||"running"){
+ if(!activeTask)return;
+ activeTask.status=status;activeTask.updatedAt=new Date().toISOString();activeTask.messages=structuredClone(chatMessages);
+ try{localStorage.setItem(TASK_KEY,JSON.stringify(activeTask));}catch(e){log("Task checkpoint could not be saved: browser storage may be full.");}
+}
+function scheduleTaskSave(){clearTimeout(taskSaveTimer);taskSaveTimer=setTimeout(()=>saveTask("running"),500);}
+function loadLibrary(){try{const v=JSON.parse(localStorage.getItem(LIBRARY_KEY)||"[]");return Array.isArray(v)?v:[];}catch{return [];}}
+function saveLibrary(items){localStorage.setItem(LIBRARY_KEY,JSON.stringify(items));}
+function renderLibrary(){
+ const host=$("libraryItems");host.replaceChildren();const items=loadLibrary();
+ if(!items.length){const empty=document.createElement("div");empty.className="empty";empty.textContent="Your library is empty. Save the current project to keep it here.";host.append(empty);return;}
+ for(const item of items){
+  const row=document.createElement("div");row.className="library-item";
+  const meta=document.createElement("div");meta.className="library-meta";
+  const name=document.createElement("strong");name.textContent=item.name;
+  const info=document.createElement("span");info.textContent=(item.noteCount||0)+" events · "+new Date(item.updatedAt).toLocaleString();
+  meta.append(name,info);
+  const actions=document.createElement("div");actions.className="library-actions";
+  const open=document.createElement("button");open.textContent="Open";open.addEventListener("click",()=>{try{const next=importProject(item.data);if(busy)abortController?.abort();snapshot();project=next;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();$("libraryModal").classList.remove("open");toast("Project opened from Library");}catch(e){toast("Could not open project: "+e.message);}});
+  const remove=document.createElement("button");remove.textContent="Delete";remove.className="subtle";remove.addEventListener("click",()=>{if(!confirm("Delete "+item.name+" from Library?"))return;saveLibrary(loadLibrary().filter(x=>x.id!==item.id));renderLibrary();});
+  actions.append(open,remove);row.append(meta,actions);host.append(row);
+ }
+}
+function saveCurrentToLibrary(){
+ const items=loadLibrary();const name=(project.name||"Untitled session").trim()||"Untitled session";
+ const item={id:project.id||String(Date.now()),name,noteCount:project.notes.length,updatedAt:new Date().toISOString(),data:exportProject(project)};
+ const index=items.findIndex(x=>x.id===item.id);if(index>=0)items[index]=item;else items.unshift(item);
+ try{saveLibrary(items);renderLibrary();toast("Saved to Library");}catch(e){toast("Library storage is full; export a backup first.");}
+}
+function showPendingTask(){
+ let task=null;try{task=JSON.parse(localStorage.getItem(TASK_KEY)||"null");}catch{}
+ if(!task)return null;
+ activeTask=task;return task;
+}
+async function resumePendingTask(){
+ const task=activeTask;if(!task||busy)return;
+ const key=$("apiKey").value.trim()||sessionStorage.getItem("ds-key")||localStorage.getItem("cag-deepseek-key")||"";
+ if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key to resume the unfinished task");return;}
+ chatMessages=Array.isArray(task.messages)?task.messages:[];
+ const original=task.prompt||"the previous composition";
+ const continuation="Continue the unfinished composition request: "+original+". Continue from the current saved project state. Preserve all valid existing material, do not restart or duplicate completed sections, and emit only the remaining structured NDJSON events followed by complete.";
+ $("libraryModal").classList.remove("open");
+ await generate(continuation,{resume:true,originalPrompt:original,model:task.model,baseUrl:task.baseUrl});
 }
 function render(){
  const d=Math.max(1,project.duration);$("projectName").textContent=project.name||"Untitled session";$("tempoLabel").textContent=project.tempo+" BPM";$("eventCount").textContent=project.notes.length+" events";$("seek").max=d;$("timeReadout").textContent=fmt(playhead)+" / "+fmt(d);$("seek").value=playhead;$("playhead").style.left=(playhead/d*100)+"%";
@@ -33,18 +79,21 @@ function applyIncoming(event){
 }
 applyIncoming.didSnapshot=false;
 function resetSnapshotFlag(){applyIncoming.didSnapshot=false;}
-async function generate(prompt){
+async function generate(prompt,options={}){
  if(busy){abortController?.abort();return;}
  const key=$("apiKey").value.trim()||sessionStorage.getItem("ds-key")||localStorage.getItem("cag-deepseek-key")||"";
  if(!key){$("settingsModal").classList.add("open");toast("Add your DeepSeek API key first");return;}
- client=new DeepSeekClient({apiKey:key,baseUrl:$("baseUrl").value.trim()||"https://api.deepseek.com",model:$("model").value});
+ const model=options.model||$("model").value,baseUrl=options.baseUrl||$("baseUrl").value.trim()||"https://api.deepseek.com";
+ client=new DeepSeekClient({apiKey:key,baseUrl,model});
  chatMessages.push(buildUserMessage(prompt,project,selection));addMessage("You",prompt,"user");const responseNode=addMessage("Agent","Planning composition…");let reasoningNode=null,eventCount=0,errors=0;
- audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;abortController=new AbortController();setBusy(true);resetSnapshotFlag();log("Starting "+$("model").value+" stream · playback locked");
+ audio.stop();$("playBtn").textContent="▶ Play";setPlaybackReady(false);completeReceived=false;abortController=new AbortController();setBusy(true);resetSnapshotFlag();
+ activeTask=options.resume?{...(activeTask||{}),prompt:options.originalPrompt||prompt,model,baseUrl,startedAt:activeTask?.startedAt||new Date().toISOString(),status:"running"}:{prompt,model,baseUrl,startedAt:new Date().toISOString(),status:"running"};
+ saveTask("running");log("Starting "+model+" stream · playback locked");
  try{
-  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){if(!reasoningNode){reasoningNode=document.createElement("div");reasoningNode.className="reasoning";responseNode.parentElement.append(reasoningNode);}reasoningNode.textContent="Deep reasoning in progress · evaluating arrangement, groove and sound design…";},onText(){responseNode.textContent="Receiving structured composition events…";},onEvent(event){try{applyIncoming(event);eventCount++;if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
-  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". Run generation again to produce a complete composition.";log("Generation incomplete or invalid · playback remains locked");}
- }catch(err){if(err.name==="AbortError"){responseNode.textContent="Generation stopped. Already-applied events were kept.";log("Generation cancelled by user.");}else{responseNode.textContent="Generation failed: "+err.message;log("ERROR: "+err.message);toast("Generation failed · check activity log");}}
- finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();}
+  await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){if(!reasoningNode){reasoningNode=document.createElement("div");reasoningNode.className="reasoning";responseNode.parentElement.append(reasoningNode);}reasoningNode.textContent="Deep reasoning in progress · evaluating arrangement, groove and sound design…";},onText(){if(!reasoningNode)responseNode.textContent="Receiving structured composition events · "+eventCount+" applied…";},onEvent(event){try{applyIncoming(event);eventCount++;scheduleTaskSave();responseNode.textContent=event.type==="complete"?"Finalizing composition…":"Building arrangement · "+eventCount+" events applied · "+project.notes.length+" notes";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
+  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved to Library for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
+ }catch(err){if(err.name==="AbortError"){responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}else{responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}}
+ finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
 }
 $("sendBtn").addEventListener("click",()=>{if(busy){abortController?.abort();return;}const text=$("promptInput").value.trim();if(!text)return;$("promptInput").value="";generate(text);});
 $("promptInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("sendBtn").click();}});
@@ -64,6 +113,10 @@ $("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=his
 $("newBtn").addEventListener("click",()=>{if(!confirm("Create a new project? Export your current work first if you need it."))return;snapshot();project=createProject();playhead=0;selection=null;setPlaybackReady(false);render();scheduleAutosave();log("New project created.");});
 $("exportBtn").addEventListener("click",()=>{const blob=new Blob([exportProject(project)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=(project.name||"audio-project").toLowerCase().replace(/[^a-z0-9]+/g,"-")+".cag.json";a.click();URL.revokeObjectURL(url);toast("Project JSON exported");});
 $("importBtn").addEventListener("click",()=>$("importFile").click());
+$("libraryBtn").addEventListener("click",()=>{renderLibrary();$("libraryModal").classList.add("open");});
+$("closeLibrary").addEventListener("click",()=>$("libraryModal").classList.remove("open"));
+$("saveLibraryBtn").addEventListener("click",saveCurrentToLibrary);
+$("resumeTaskBtn").addEventListener("click",resumePendingTask);
 $("importFile").addEventListener("change",async e=>{const file=e.target.files?.[0];if(!file)return;try{const imported=importProject(await file.text());snapshot();project=imported;playhead=0;selection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();toast("Project imported");log("Imported "+file.name);}catch(err){toast("Import failed: "+err.message);}finally{e.target.value="";}});
 $("settingsBtn").addEventListener("click",()=>$("settingsModal").classList.add("open"));
 $("closeSettings").addEventListener("click",()=>$("settingsModal").classList.remove("open"));
