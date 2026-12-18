@@ -30,7 +30,7 @@ export function validateEvent(e) {
     return e;
   }
   if (e.type === "automation") {
-    if (!["master.gain","track.bass.gain","track.drums.gain","track.pad.gain","filter.cutoff"].includes(e.target)) throw new Error("Unsupported automation target");
+    if (!["master.gain"].includes(e.target)) throw new Error("Unsupported automation target");
     if (!finite(e.time) || e.time < 0 || e.time > 600 || !finite(e.value) || e.value < 0 || e.value > 1) throw new Error("Invalid automation point");
     return e;
   }
