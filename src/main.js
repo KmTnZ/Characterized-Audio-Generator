@@ -79,8 +79,18 @@ function updatePlaybackControls(){const locked=busy||!playbackReady;for(const id
 function setPlaybackReady(v){playbackReady=Boolean(v);updatePlaybackControls();}
 function setBusy(v){busy=v;$("sendBtn").textContent=v?"Stop":"Generate ↗";$("sendBtn").classList.toggle("danger",v);$("connectionDot").classList.toggle("busy",v);$("connectionText").textContent=v?"Working":client?"Key configured":"Not connected";$("sendBtn").disabled=!v&&!client;updatePlaybackControls();}
 function snapshot(){history.push(structuredClone(project));if(history.length>30)history.shift();$("undoBtn").disabled=!history.length;}
+function saveAutosaveNow(){
+ try{
+  const items=loadLibrary(),id="autosave:"+project.id,name=(project.name||"Untitled session").trim()||"Untitled session",now=new Date().toISOString();
+  const item={id,projectId:project.id||null,kind:"autosave",name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
+  const index=items.findIndex(x=>x.id===id);
+  if(index>=0)items[index]=item;else items.unshift(item);
+  saveLibrary(items);
+ }catch(e){log("Autosave unavailable: browser storage may be full.");}
+}
 function scheduleAutosave(){
- clearTimeout(autosaveTimer);autosaveTimer=setTimeout(()=>{try{localStorage.setItem(AUTOSAVE_KEY,exportProject(project));}catch(e){log("Autosave unavailable: browser storage may be full.");}},350);
+ clearTimeout(autosaveTimer);
+ autosaveTimer=setTimeout(saveAutosaveNow,250);
 }
 function saveTask(status=activeTask?.status||"running"){
  if(!activeTask)return;
@@ -118,7 +128,7 @@ function saveCurrentToLibrary(){
 function showPendingTask(){
  let task=null;try{task=JSON.parse(localStorage.getItem(TASK_KEY)||"null");}catch{}
  if(!task)return null;
- activeTask=task;if(task.project){try{project=importProject(task.project);}catch(e){log("Task checkpoint project could not be restored.");}}return task;
+ activeTask=task;return task;
 }
 async function resumePendingTask(){
  const task=activeTask;if(!task||busy)return;
@@ -198,18 +208,25 @@ $("closeSettings").addEventListener("click",()=>$("settingsModal").classList.rem
 $("saveSettings").addEventListener("click",()=>{const key=$("apiKey").value.trim();if(!key){toast("Enter an API key");return;}if($("rememberKey").checked){localStorage.setItem("cag-deepseek-key",key);sessionStorage.removeItem("ds-key");}else{sessionStorage.setItem("ds-key",key);localStorage.removeItem("cag-deepseek-key");}client=new DeepSeekClient({apiKey:key,baseUrl:$("baseUrl").value.trim(),model:$("model").value});$("settingsModal").classList.remove("open");$("connectionText").textContent="Key configured";$("sendBtn").disabled=false;toast("Settings saved in this browser");if(activeTask)resumePendingTask();});
 $("clearKey").addEventListener("click",()=>{sessionStorage.removeItem("ds-key");localStorage.removeItem("cag-deepseek-key");$("apiKey").value="";client=null;$("connectionText").textContent="Not connected";$("sendBtn").disabled=true;toast("Local API key cleared");});
 const savedKey=localStorage.getItem("cag-deepseek-key")||sessionStorage.getItem("ds-key");if(savedKey){$("apiKey").value=savedKey;client=new DeepSeekClient({apiKey:savedKey});$("connectionText").textContent="Key configured";$("sendBtn").disabled=false;}
-try{const savedProject=localStorage.getItem(AUTOSAVE_KEY);if(savedProject){project=importProject(savedProject);log("Recovered latest local autosave.");}}catch{log("Previous autosave could not be restored; starting a clean project.");}
+// Keep the workspace fresh on every page load. Previous work is retained as Library autosaves.
+try{
+ const previous=localStorage.getItem(AUTOSAVE_KEY);
+ if(previous){
+  const recovered=importProject(previous),items=loadLibrary(),id="autosave:"+recovered.id;
+  if(!items.some(x=>x.id===id)){
+   const now=new Date().toISOString();
+   items.unshift({id,projectId:recovered.id,kind:"autosave",name:(recovered.name||"Untitled session")+" · Autosave",noteCount:recovered.notes.length,createdAt:now,updatedAt:now,data:previous});
+   saveLibrary(items);
+  }
+  localStorage.removeItem(AUTOSAVE_KEY);
+ }
+}catch(e){log("Legacy autosave migration skipped: "+e.message);}
 render();setPlaybackReady(false);
-window.addEventListener("beforeunload",()=>{if(busy&&activeTask)saveTask("interrupted");});
+window.addEventListener("beforeunload",()=>{clearTimeout(autosaveTimer);saveAutosaveNow();if(busy&&activeTask)saveTask("interrupted");});
 const pending=showPendingTask();
 if(pending){
- render();setPlaybackReady(false);
  $("resumeTaskBtn").classList.remove("hidden");
  $("resumeTaskBtn").textContent="Resume unfinished task";
- log("Recovered an unfinished generation checkpoint.");
- if(pending.status==="running"||pending.status==="interrupted"){
-  const k=localStorage.getItem("cag-deepseek-key")||sessionStorage.getItem("ds-key");
-  if(k)setTimeout(()=>resumePendingTask(),450);
- }
-}else setPlaybackReady(project.notes.length>0);
-log("Workspace ready. Library and interrupted-task recovery are available. Playback unlocks after a verified generation or project import.");
+ log("Recovered an unfinished generation checkpoint. Open its autosaved project from Library, then resume when ready.");
+}
+log("Workspace ready. New sessions start blank; project changes are autosaved to Library.");
