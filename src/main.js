@@ -21,7 +21,7 @@ function scheduleAutosave(){
 }
 function saveTask(status=activeTask?.status||"running"){
  if(!activeTask)return;
- activeTask.status=status;activeTask.updatedAt=new Date().toISOString();activeTask.messages=structuredClone(chatMessages);
+ activeTask.status=status;activeTask.updatedAt=new Date().toISOString();activeTask.messages=structuredClone(chatMessages);activeTask.project=exportProject(project);
  try{localStorage.setItem(TASK_KEY,JSON.stringify(activeTask));}catch(e){log("Task checkpoint could not be saved: browser storage may be full.");}
 }
 function scheduleTaskSave(){clearTimeout(taskSaveTimer);taskSaveTimer=setTimeout(()=>saveTask("running"),500);}
@@ -51,7 +51,7 @@ function saveCurrentToLibrary(){
 function showPendingTask(){
  let task=null;try{task=JSON.parse(localStorage.getItem(TASK_KEY)||"null");}catch{}
  if(!task)return null;
- activeTask=task;return task;
+ activeTask=task;if(task.project){try{project=importProject(task.project);}catch(e){log("Task checkpoint project could not be restored.");}}return task;
 }
 async function resumePendingTask(){
  const task=activeTask;if(!task||busy)return;
@@ -97,7 +97,7 @@ async function generate(prompt,options={}){
 }
 $("sendBtn").addEventListener("click",()=>{if(busy){abortController?.abort();return;}const text=$("promptInput").value.trim();if(!text)return;$("promptInput").value="";generate(text);});
 $("promptInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();$("sendBtn").click();}});
-$("playBtn").addEventListener("click",async()=>{if(busy||!playbackReady)return;try{if(audio.playing){playhead=audio.pause();$("playhead").style.left=(playhead/Math.max(1,project.duration)*100)+"%";$("timeReadout").textContent=fmt(playhead)+" / "+fmt(project.duration);$("seek").value=playhead;$("playBtn").textContent="▶ Play";return;}await audio.play(project,playhead,t=>{playhead=Math.min(t,project.duration);$("seek").value=playhead;$("timeReadout").textContent=fmt(playhead)+" / "+fmt(project.duration);$("playhead").style.left=(playhead/project.duration*100)+"%";if(playhead>=project.duration){$("playBtn").textContent="▶ Play";if(loop){playhead=0;$("playBtn").click();}}});$("playBtn").textContent="Ⅱ Pause";}catch(e){toast(e.message);}});
+$("playBtn").addEventListener("click",async()=>{if(busy||!playbackReady)return;try{if(audio.playing){playhead=audio.pause();$("playhead").style.left=(playhead/Math.max(1,project.duration)*100)+"%";$("timeReadout").textContent=fmt(playhead)+" / "+fmt(project.duration);$("seek").value=playhead;$("playBtn").textContent="▶ Play";return;}if(playhead>=project.duration-.02)playhead=0;await audio.play(project,playhead,t=>{playhead=Math.min(t,project.duration);$("seek").value=playhead;$("timeReadout").textContent=fmt(playhead)+" / "+fmt(project.duration);$("playhead").style.left=(playhead/project.duration*100)+"%";if(playhead>=project.duration){$("playBtn").textContent="▶ Play";if(loop){playhead=0;$("playBtn").click();}}});$("playBtn").textContent="Ⅱ Pause";}catch(e){toast(e.message);}});
 $("stopBtn").addEventListener("click",()=>{audio.stop();playhead=0;render();$("playBtn").textContent="▶ Play";});
 $("seek").addEventListener("input",e=>{playhead=Number(e.target.value);if(audio.playing){audio.stop();$("playBtn").textContent="▶ Play";}render();});
 $("loopBtn").addEventListener("click",()=>{loop=!loop;$("loopBtn").textContent=loop?"Loop on":"Loop off";});
