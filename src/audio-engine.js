@@ -12,7 +12,7 @@ export class AudioEngine{
   this.master.gain.cancelScheduledValues(now);this.master.gain.setValueAtTime(.58,now);
   const osc=this.ctx.createOscillator(),gain=this.ctx.createGain();osc.type="sine";osc.frequency.setValueAtTime(440,now);
   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.14,now+.025);gain.gain.setValueAtTime(.14,now+.22);gain.gain.exponentialRampToValueAtTime(.0001,now+.42);
-  osc.connect(gain);gain.connect(this.master);osc.start(now);osc.stop(now+.44);this.trackNodes([osc,gain],[osc]);this.lastPlayback={...(this.lastPlayback||{}),testToneAt:now,contextState:this.ctx.state};
+  osc.connect(gain);gain.connect(this.ctx.destination);osc.start(now);osc.stop(now+.44);this.trackNodes([osc,gain],[osc]);this.lastPlayback={...(this.lastPlayback||{}),testToneAt:now,contextState:this.ctx.state};
  }
  stop(){if(this.timer)clearInterval(this.timer);if(this.scheduleTimer)clearInterval(this.scheduleTimer);this.timer=null;this.scheduleTimer=null;this.playing=false;if(this.lastPlayback)this.lastPlayback.stoppedAt=this.ctx?.currentTime??null;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
  trackNodes(nodes,sources){this.active.push(...nodes);let remaining=sources.length,cleaned=false;const cleanup=()=>{remaining--;if(remaining>0||cleaned)return;cleaned=true;for(const node of nodes){try{node.disconnect();}catch{}const i=this.active.indexOf(node);if(i>=0)this.active.splice(i,1);}};for(const source of sources)source.onended=cleanup;}
