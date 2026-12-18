@@ -9,7 +9,9 @@ A browser-based, DeepSeek-powered music composition workbench. Describe a musica
 - Browser Web Audio synthesis for bass, pads and simple percussion.
 - Arrangement timeline, playback, seek and loop controls.
 - Time-range selection and atomic region replacement for clip-focused revisions.
-- Project JSON import/export, local autosave and one-step-per-generation undo snapshots.
+- Project JSON import/export, local autosave, a device-local project Library and one-step-per-generation undo snapshots.
+- Interrupted generation checkpoints with automatic continuation on the next visit when the API key is available.
+- Live event-by-event timeline updates and a direct audio-output test control.
 - Typed event validation; model output is never executed as JavaScript or shell commands.
 
 ## Run
@@ -39,7 +41,7 @@ The saved project is ordinary versioned JSON. NDJSON is only the streaming trans
 
 ## Safety and scope
 
-The agent can only emit the typed musical event schema. It cannot run arbitrary code, access the filesystem, or change repository files. Project backups are currently browser-local autosaves plus downloadable JSON exports. Repository-level file editing and more advanced undo/backup workflows require a separately permissioned backend.
+The agent can only emit the typed musical event schema. It cannot run arbitrary code, access the filesystem, or change repository files. Project backups are currently browser-local autosaves, Library entries and downloadable JSON exports. In-progress task checkpoints are also stored locally so a later visit can continue from the last saved arrangement. Repository-level file editing and more advanced undo/backup workflows require a separately permissioned backend.
 
 ## Development checks
 
