@@ -124,4 +124,17 @@ $("saveSettings").addEventListener("click",()=>{const key=$("apiKey").value.trim
 $("clearKey").addEventListener("click",()=>{sessionStorage.removeItem("ds-key");localStorage.removeItem("cag-deepseek-key");$("apiKey").value="";client=null;$("connectionText").textContent="Not connected";$("sendBtn").disabled=true;toast("Local API key cleared");});
 const savedKey=localStorage.getItem("cag-deepseek-key")||sessionStorage.getItem("ds-key");if(savedKey){$("apiKey").value=savedKey;client=new DeepSeekClient({apiKey:savedKey});$("connectionText").textContent="Key configured";$("sendBtn").disabled=false;}
 try{const savedProject=localStorage.getItem(AUTOSAVE_KEY);if(savedProject){project=importProject(savedProject);log("Recovered latest local autosave.");}}catch{log("Previous autosave could not be restored; starting a clean project.");}
-render();setPlaybackReady(false);log("Workspace ready. Configure DeepSeek in Settings to generate music. Playback unlocks only after a verified complete generation or project import.");
+render();setPlaybackReady(false);
+window.addEventListener("beforeunload",()=>{if(busy&&activeTask)saveTask("interrupted");});
+const pending=showPendingTask();
+if(pending){
+ render();setPlaybackReady(false);
+ $("resumeTaskBtn").classList.remove("hidden");
+ $("resumeTaskBtn").textContent="Resume unfinished task";
+ log("Recovered an unfinished generation checkpoint.");
+ if(pending.status==="running"||pending.status==="interrupted"){
+  const k=localStorage.getItem("cag-deepseek-key")||sessionStorage.getItem("ds-key");
+  if(k)setTimeout(()=>resumePendingTask(),450);
+ }
+}else setPlaybackReady(project.notes.length>0);
+log("Workspace ready. Library and interrupted-task recovery are available. Playback unlocks after a verified generation or project import.");
