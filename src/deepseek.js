@@ -8,7 +8,7 @@ OUTPUT PROTOCOL
   {"type":"project","name":"...","tempo":50..220,"duration":1..600}
   {"type":"section","name":"Intro|Build|Drop|Breakdown|Outro|...","start":seconds,"end":seconds}
   {"type":"note","lane":"bass|drums|pad","start":seconds,"duration":seconds,"pitch":"C2|kick|snare|hat","velocity":0..1,"waveform":"sawtooth|square|triangle|sine","frequency":optional Hz}
-  {"type":"automation","target":"master.gain|track.bass.gain|track.drums.gain|track.pad.gain|filter.cutoff","time":seconds,"value":0..1}
+  {"type":"automation","target":"master.gain","time":seconds,"value":0..1}
   {"type":"region_replace","start":seconds,"end":seconds,"notes":[note objects without type],"sections":[optional section objects without type]}
   {"type":"complete"}
 - All time values are seconds. Keep every event within the declared project duration. Keep the first draft to roughly 100–500 note events unless the user asks for more.
