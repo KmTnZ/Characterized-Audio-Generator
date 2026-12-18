@@ -2,7 +2,7 @@ const NOTE=/^([A-G])(#|b)?(-?\d)$/;
 function pitchFrequency(pitch){const m=NOTE.exec(pitch||"");if(!m)return 55;const semis={C:0,D:2,E:4,F:5,G:7,A:9,B:11}[m[1]]+(m[2]==="#"?1:m[2]==="b"?-1:0);return 440*Math.pow(2,((Number(m[3])+1)*12+semis-69)/12);}
 function distortionCurve(amount=18){const n=1024,curve=new Float32Array(n);for(let i=0;i<n;i++){const x=i*2/n-1;curve[i]=(1+amount)*x/(1+amount*Math.abs(x));}return curve;}
 export class AudioEngine{
- constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;this.lastPlayback=null;this.lastError=null;}
+ constructor(){this.ctx=null;this.master=null;this.active=[];this.timer=null;this.startedAt=0;this.offset=0;this.playing=false;this.onTick=()=>{};this.noise=null;this.lastPlayback=null;this.lastError=null;this.scheduleTimer=null;this.scheduleQueue=[];this.scheduleIndex=0;}
  async init(){
   if(!this.ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)throw new Error("Web Audio is not supported in this browser");this.ctx=new C();const resumePromise=this.ctx.state!=="running"?this.ctx.resume():Promise.resolve();this.master=this.ctx.createGain();this.master.gain.value=.58;this.master.connect(this.ctx.destination);this.ctx.onstatechange=()=>{if(this.lastPlayback)this.lastPlayback.contextState=this.ctx.state;};const length=this.ctx.sampleRate*2;this.noise=this.ctx.createBuffer(1,length,this.ctx.sampleRate);const data=this.noise.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;await resumePromise;}
   if(this.ctx.state!=="running"){await this.ctx.resume();if(this.ctx.state!=="running")throw new Error("Audio output is not running. Check the browser audio permission or media output.");}
@@ -14,19 +14,41 @@ export class AudioEngine{
   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.14,now+.025);gain.gain.setValueAtTime(.14,now+.22);gain.gain.exponentialRampToValueAtTime(.0001,now+.42);
   osc.connect(gain);gain.connect(this.master);osc.start(now);osc.stop(now+.44);this.active.push(osc,gain);this.lastPlayback={...(this.lastPlayback||{}),testToneAt:now,contextState:this.ctx.state};
  }
- stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.playing=false;if(this.lastPlayback)this.lastPlayback.stoppedAt=this.ctx?.currentTime??null;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
+ stop(){if(this.timer)clearInterval(this.timer);if(this.scheduleTimer)clearInterval(this.scheduleTimer);this.timer=null;this.scheduleTimer=null;this.playing=false;if(this.lastPlayback)this.lastPlayback.stoppedAt=this.ctx?.currentTime??null;for(const node of this.active){try{node.stop?.();node.disconnect?.();}catch{}}this.active=[];}
+ trackNodes(nodes,sources){this.active.push(...nodes);const cleanup=()=>{for(const node of nodes){try{node.disconnect();}catch{}const i=this.active.indexOf(node);if(i>=0)this.active.splice(i,1);}};for(const source of sources)source.onended=cleanup;}
  pause(){if(!this.playing)return this.offset;const current=this.offset+(this.ctx.currentTime-this.startedAt);this.stop();return Math.max(0,current);}
  async play(project,from=0,onTick=()=>{}){
   if(!project.notes?.length)throw new Error("This project has no playable notes yet.");
-  await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;this.lastError=null;this.lastPlayback={startedAt:this.startedAt,scheduledStart:this.startedAt+.06,contextState:this.ctx.state,from,duration:project.duration,projectNoteCount:project.notes.length,scheduledNotes:0,failedNotes:0,activeNodes:0,firstNotes:[],masterInitial:project.master?.gain??.82,automation:(project.automation||[]).filter(a=>a.target==="master.gain").map(a=>({time:a.time,value:a.value}))};
+  await this.init();this.stop();this.playing=true;this.offset=from;this.startedAt=this.ctx.currentTime;this.onTick=onTick;this.lastError=null;
+  this.lastPlayback={startedAt:this.startedAt,scheduledStart:this.startedAt+.06,contextState:this.ctx.state,from,duration:project.duration,projectNoteCount:project.notes.length,scheduledNotes:0,failedNotes:0,activeNodes:0,firstNotes:[],masterInitial:project.master?.gain??.82,automation:(project.automation||[]).filter(a=>a.target==="master.gain").map(a=>({time:a.time,value:a.value}))};
   const start=this.ctx.currentTime+.06;
   this.master.gain.cancelScheduledValues(this.ctx.currentTime);
   this.master.gain.setValueAtTime(.58,this.ctx.currentTime);
-  const points=(project.automation||[]).filter(a=>a.target==="master.gain").sort((a,b)=>a.time-b.time);
+  const rawPoints=(project.automation||[]).filter(a=>a.target==="master.gain").sort((a,b)=>a.time-b.time);
+  const byTime=new Map();for(const point of rawPoints)byTime.set(point.time,point);
+  const points=[...byTime.values()].sort((a,b)=>a.time-b.time);
   let initial=project.master?.gain??.82;for(const p of points){if(p.time<=from)initial=p.value;}
   this.master.gain.cancelScheduledValues(start);this.master.gain.setValueAtTime(Math.max(0,Math.min(1,initial))*.58,start);
   for(const p of points){if(p.time>from)this.master.gain.setValueAtTime(Math.max(0,Math.min(1,p.value))*.58,start+p.time-from);}
-  for(const n of project.notes||[]){if(n.start+n.duration<from)continue;const at=start+Math.max(0,n.start-from),dur=Math.max(.035,n.duration-Math.max(0,from-n.start));try{if(n.lane==="drums")this.scheduleDrum(n,at,dur);else this.scheduleTone(n,at,dur);this.lastPlayback.scheduledNotes++;if(this.lastPlayback.firstNotes.length<12)this.lastPlayback.firstNotes.push({lane:n.lane,pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity,frequency:n.frequency??null,scheduledAt:at});}catch(error){this.lastPlayback.failedNotes++;this.lastError=String(error?.message||error);}}this.lastPlayback.activeNodes=this.active.length;
+  this.scheduleQueue=(project.notes||[]).filter(n=>n.start+n.duration>=from).slice().sort((a,b)=>a.start-b.start);
+  this.scheduleIndex=0;
+  const scheduleAhead=()=>{
+   if(!this.playing)return;
+   const elapsed=Math.max(0,this.ctx.currentTime-this.startedAt);
+   const horizon=from+elapsed+.2;
+   while(this.scheduleIndex<this.scheduleQueue.length&&this.scheduleQueue[this.scheduleIndex].start<=horizon){
+    const n=this.scheduleQueue[this.scheduleIndex++];
+    const at=start+Math.max(0,n.start-from),dur=Math.max(.035,n.duration-Math.max(0,from-n.start));
+    try{
+     if(n.lane==="drums")this.scheduleDrum(n,at,dur);else this.scheduleTone(n,at,dur);
+     this.lastPlayback.scheduledNotes++;
+     if(this.lastPlayback.firstNotes.length<12)this.lastPlayback.firstNotes.push({lane:n.lane,pitch:n.pitch,start:n.start,duration:n.duration,velocity:n.velocity,frequency:n.frequency??null,scheduledAt:at});
+    }catch(error){this.lastPlayback.failedNotes++;this.lastError=String(error?.message||error);}
+   }
+   this.lastPlayback.activeNodes=this.active.length;
+  };
+  scheduleAhead();
+  this.scheduleTimer=setInterval(scheduleAhead,25);
   this.timer=setInterval(()=>{const t=this.offset+(this.ctx.currentTime-this.startedAt);this.onTick(t);if(t>=project.duration){this.stop();this.onTick(project.duration);}},40);
  }
  scheduleTone(n,at,dur){
@@ -39,19 +61,19 @@ export class AudioEngine{
   const makeOsc=(type,freq,detune=0,level=1)=>{const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,at);o.detune.setValueAtTime(detune,at);g.gain.value=level;o.connect(g);g.connect(filter);o.start(at);o.stop(at+dur+.015);oscillators.push(o,g);};
   if(isBass){makeOsc(n.waveform||"sawtooth",frequency,-7,.42);makeOsc(n.waveform||"sawtooth",frequency,7,.42);makeOsc("sine",frequency/2,0,.28);}
   else makeOsc(n.waveform||"triangle",frequency,0,.8);
-  filter.connect(shaper);shaper.connect(gain);gain.connect(this.master);this.active.push(...oscillators,filter,shaper,gain);
+  filter.connect(shaper);shaper.connect(gain);gain.connect(this.master);this.trackNodes([...oscillators,filter,shaper,gain],oscillators.filter(node=>typeof node.start==="function"));
  }
  scheduleNoise(at,dur,filterType,cutoff,level){
   const source=this.ctx.createBufferSource(),filter=this.ctx.createBiquadFilter(),gain=this.ctx.createGain();source.buffer=this.noise;filter.type=filterType;filter.frequency.setValueAtTime(cutoff,at);
-  gain.gain.setValueAtTime(Math.max(.0001,level),at);gain.gain.exponentialRampToValueAtTime(.0001,at+Math.max(.025,dur));source.connect(filter);filter.connect(gain);gain.connect(this.master);source.start(at);source.stop(at+Math.max(.03,dur)+.01);this.active.push(source,filter,gain);
+  gain.gain.setValueAtTime(Math.max(.0001,level),at);gain.gain.exponentialRampToValueAtTime(.0001,at+Math.max(.025,dur));source.connect(filter);filter.connect(gain);gain.connect(this.master);source.start(at);source.stop(at+Math.max(.03,dur)+.01);this.trackNodes([source,filter,gain],[source]);
  }
  scheduleDrum(n,at,dur){
   const kind=(n.pitch||"kick").toLowerCase(),rawVelocity=Number(n.velocity),v=Number.isFinite(rawVelocity)?Math.max(.05,Math.min(1,rawVelocity)):.7;
   if(kind.includes("kick")){
-   const o=this.ctx.createOscillator(),g=this.ctx.createGain(),click=this.ctx.createOscillator(),cg=this.ctx.createGain();o.type="sine";o.frequency.setValueAtTime(n.frequency||145,at);o.frequency.exponentialRampToValueAtTime(43,at+.14);g.gain.setValueAtTime(v*.48,at);g.gain.exponentialRampToValueAtTime(.0001,at+.32);click.type="triangle";click.frequency.setValueAtTime(1100,at);cg.gain.setValueAtTime(v*.07,at);cg.gain.exponentialRampToValueAtTime(.0001,at+.012);o.connect(g);g.connect(this.master);click.connect(cg);cg.connect(this.master);o.start(at);o.stop(at+.34);click.start(at);click.stop(at+.02);this.active.push(o,g,click,cg);return;
+   const o=this.ctx.createOscillator(),g=this.ctx.createGain(),click=this.ctx.createOscillator(),cg=this.ctx.createGain();o.type="sine";o.frequency.setValueAtTime(n.frequency||145,at);o.frequency.exponentialRampToValueAtTime(43,at+.14);g.gain.setValueAtTime(v*.48,at);g.gain.exponentialRampToValueAtTime(.0001,at+.32);click.type="triangle";click.frequency.setValueAtTime(1100,at);cg.gain.setValueAtTime(v*.07,at);cg.gain.exponentialRampToValueAtTime(.0001,at+.012);o.connect(g);g.connect(this.master);click.connect(cg);cg.connect(this.master);o.start(at);o.stop(at+.34);click.start(at);click.stop(at+.02);this.trackNodes([o,g,click,cg],[o,click]);return;
   }
   if(kind.includes("hat")){this.scheduleNoise(at,Math.min(.16,dur||.08),"highpass",7200,v*.13);return;}
-  if(kind.includes("snare")){this.scheduleNoise(at,Math.min(.22,dur||.16),"highpass",1500,v*.2);const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type="triangle";o.frequency.setValueAtTime(185,at);g.gain.setValueAtTime(v*.12,at);g.gain.exponentialRampToValueAtTime(.0001,at+.11);o.connect(g);g.connect(this.master);o.start(at);o.stop(at+.12);this.active.push(o,g);return;}
+  if(kind.includes("snare")){this.scheduleNoise(at,Math.min(.22,dur||.16),"highpass",1500,v*.2);const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type="triangle";o.frequency.setValueAtTime(185,at);g.gain.setValueAtTime(v*.12,at);g.gain.exponentialRampToValueAtTime(.0001,at+.11);o.connect(g);g.connect(this.master);o.start(at);o.stop(at+.12);this.trackNodes([o,g],[o]);return;}
   this.scheduleNoise(at,Math.min(.12,dur||.08),"highpass",4000,v*.1);
  }
  getDebugSnapshot(project=null,playhead=0){
