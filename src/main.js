@@ -107,9 +107,13 @@ function renderLibrary(){
 }
 function saveCurrentToLibrary(){
  const items=loadLibrary();const name=(project.name||"Untitled session").trim()||"Untitled session";
- const item={id:project.id||String(Date.now()),name,noteCount:project.notes.length,updatedAt:new Date().toISOString(),data:exportProject(project)};
- const index=items.findIndex(x=>x.id===item.id);if(index>=0)items[index]=item;else items.unshift(item);
- try{saveLibrary(items);renderLibrary();toast("Saved to Library");}catch(e){toast("Library storage is full; export a backup first.");}
+ // A Library entry is an immutable save slot, not the project identity.
+ // Always create a fresh ID so saving later revisions never replaces older snapshots.
+ const id=globalThis.crypto?.randomUUID?.()||("save-"+Date.now()+"-"+Math.random().toString(36).slice(2,10));
+ const now=new Date().toISOString();
+ const item={id,projectId:project.id||null,name,noteCount:project.notes.length,createdAt:now,updatedAt:now,data:exportProject(project)};
+ items.unshift(item);
+ try{saveLibrary(items);renderLibrary();toast("New Library snapshot saved");}catch(e){toast("Library storage is full; export a backup first.");}
 }
 function showPendingTask(){
  let task=null;try{task=JSON.parse(localStorage.getItem(TASK_KEY)||"null");}catch{}
@@ -154,7 +158,7 @@ async function generate(prompt,options={}){
  saveTask("running");log("Starting "+model+" stream · playback locked");
  try{
   await client.stream(chatMessages,{signal:abortController.signal,onReasoning(){agentView.summary.textContent="Planning the arrangement…";},onText(){agentView.status.lastElementChild.textContent="Streaming";},onNarration(chunk){agentView.narrative.textContent+=chunk;agentView.status.lastElementChild.textContent="Streaming";$("feed").scrollTop=$("feed").scrollHeight;},onEvent(event){try{if(event.type==="narration")return;applyIncoming(event);eventCount++;scheduleTaskSave();updateAgentStream(agentView,event);responseNode.textContent=event.type==="complete"?"Composition structure received. Validating…":"Live composition · "+eventCount+" events applied";if(["project","section","region_replace","complete"].includes(event.type))log("Applied "+event.type+(event.name?" · "+event.name:event.type==="region_replace"?" · "+event.start.toFixed(1)+"–"+event.end.toFixed(1)+"s":""));else if(eventCount%32===0)log(eventCount+" structured events applied…");}catch(err){errors++;log("Rejected event: "+err.message);}},onError(err){errors++;log(err.message);}});
-  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved to Library for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
+  if(completeReceived&&errors===0&&project.notes.length>0){setPlaybackReady(true);finishAgentStream(agentView,true);responseNode.textContent="Composition complete. "+eventCount+" events applied. Playback is now available.";chatMessages.push({role:"assistant",content:"Composition generated. "+eventCount+" structured events."});localStorage.removeItem(TASK_KEY);activeTask=null;log("Generation verified · "+eventCount+" accepted events · playback unlocked");}else{setPlaybackReady(false);finishAgentStream(agentView,false);responseNode.textContent="Generation did not finish cleanly. Playback remains unavailable. "+eventCount+" events received"+(errors?", "+errors+" issue(s)":"")+". The unfinished task has been saved locally for continuation.";if(activeTask)saveTask("incomplete");log("Generation incomplete or invalid · checkpoint saved · playback remains locked");}
  }catch(err){if(err.name==="AbortError"){finishAgentStream(agentView,false);responseNode.textContent="Generation paused. Applied events and task context were saved for continuation.";if(activeTask)saveTask("incomplete");log("Generation paused · checkpoint saved.");}else{finishAgentStream(agentView,false);responseNode.textContent="Generation failed: "+err.message;if(activeTask)saveTask("incomplete");log("ERROR: "+err.message);toast("Generation failed · task checkpoint saved");}}
  finally{setBusy(false);abortController=null;applyIncoming.didSnapshot=false;scheduleAutosave();clearTimeout(taskSaveTimer);}
 }
