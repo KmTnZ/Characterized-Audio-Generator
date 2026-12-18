@@ -20,7 +20,7 @@ export function validateEvent(e) {
     if (!finite(e.duration) || e.duration <= 0 || e.duration > 30) throw new Error("Invalid note duration");
     if (typeof e.pitch !== "string" || e.pitch.length > 12) throw new Error("Invalid pitch");
     if (!finite(e.velocity) || e.velocity < 0 || e.velocity > 1) throw new Error("Velocity must be 0–1");
-    if (e.frequency !== undefined && (!finite(e.frequency) || e.frequency < 20 || e.frequency > 12000)) throw new Error("Frequency out of range");
+    if (e.frequency != null && (!finite(e.frequency) || e.frequency < 20 || e.frequency > 12000)) throw new Error("Frequency out of range");
     if (e.waveform !== undefined && !["sawtooth","square","triangle","sine"].includes(e.waveform)) throw new Error("Unsupported waveform");
     return e;
   }
