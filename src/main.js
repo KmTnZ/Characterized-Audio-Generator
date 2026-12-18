@@ -9,7 +9,7 @@ const TASK_KEY="cag-pending-task-v1";
 let project=createProject(),playhead=0,selection=null,dragSelection=null,suppressTimelineClick=false,loop=false,busy=false,playbackReady=false,completeReceived=false,abortController=null,history=[],client=null;
 let chatMessages=[],autosaveTimer=null,taskSaveTimer=null,activeTask=null,generationRunId=0;
 const fmt=s=>{const m=Math.floor(s/60),sec=s%60;return String(m).padStart(2,"0")+":"+sec.toFixed(1).padStart(4,"0")};
-const toast=message=>{const el=$("toast");el.textContent=message;el.classList.remove("hidden");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add("hidden"),2600)};
+const toast=()=>{}; // All transient popup notifications are disabled.
 function log(message){$("activity").textContent="• "+message+"\n"+$("activity").textContent.slice(0,3500);}
 function addMessage(role,text,cls=""){const el=document.createElement("div");el.className="message "+cls;const r=document.createElement("div");r.className="role";r.textContent=role;const p=document.createElement("p");p.textContent=text;el.append(r,p);$("feed").append(el);$("feed").scrollTop=$("feed").scrollHeight;return p;}
 function createAgentStream(message){
@@ -146,7 +146,7 @@ function renderLibrary(){
   meta.append(name,info);
   const actions=document.createElement("div");actions.className="library-actions";
   const open=document.createElement("button");open.textContent="Open";open.addEventListener("click",()=>{try{const next=importProject(item.data);if(!prepareProjectSwitch()){toast("Could not save the current work before switching projects.");return;}snapshot();project=next;playhead=0;selection=null;dragSelection=null;setPlaybackReady(project.notes.length>0);render();scheduleAutosave();$("libraryModal").classList.remove("open");toast("Project opened from Library");}catch(e){toast("Could not open project: "+e.message);}});
-  const remove=document.createElement("button");remove.textContent="Delete";remove.className="subtle";remove.addEventListener("click",()=>{if(!confirm("Delete "+item.name+" from Library?"))return;saveLibrary(loadLibrary().filter(x=>x.id!==item.id));renderLibrary();});
+  const remove=document.createElement("button");remove.textContent="Delete";remove.className="subtle";remove.addEventListener("click",()=>{saveLibrary(loadLibrary().filter(x=>x.id!==item.id));renderLibrary();});
   actions.append(open,remove);row.append(meta,actions);host.append(row);
  }
 }
@@ -250,8 +250,8 @@ $("undoBtn").addEventListener("click",()=>{if(!history.length)return;project=his
 $("newBtn").addEventListener("click",()=>{
  clearTimeout(autosaveTimer);
  const hadWork=hasProjectWork();
- if(hadWork&&!saveCurrentToLibrary(true)){toast("Could not save the current project. New project was not created.");return;}
- if(!interruptGeneration()){toast("Could not checkpoint the unfinished generation. New project was not created.");return;}
+ if(hadWork&&!saveCurrentToLibrary(true)){log("Could not save the current project. New project was not created.");return;}
+ if(!interruptGeneration()){log("Could not checkpoint the unfinished generation. New project was not created.");return;}
  clearTimeout(taskSaveTimer);
  audio.stop();generationRunId++;abortController=null;
  history=[];$("undoBtn").disabled=true;resetSnapshotFlag();
